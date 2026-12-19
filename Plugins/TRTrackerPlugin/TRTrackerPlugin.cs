@@ -13,7 +13,7 @@ using TRShared;
 
 namespace TRTracker
 {
-    [BepInPlugin("com.lolaiur.trtracker", "Tavern Tracker", "2.5.0")]
+    [BepInPlugin("com.lolaiur.trtracker", "Tavern Tracker", "2.5.1")]
     [BepInProcess("TravellersRest.exe")]
     public class TRTrackerPlugin : BaseUnityPlugin
     {
@@ -27,30 +27,18 @@ namespace TRTracker
         {
             Instance = this;
             LogPath = Path.Combine(Path.Combine(Paths.GameRootPath, "ModLogs"), "tracker_debug.txt");
-            ModLog.Init(LogPath, "TRTracker 2.5.0");
-            Logger.LogInfo("TRTracker 2.5.0");
+            ModLog.Init(LogPath, "TRTracker 2.5.1");
+            Logger.LogInfo("TRTracker 2.5.1");
 
-            TrackerManager old = FindObjectOfType<TrackerManager>();
-            if (old != null) Destroy(old.gameObject);
+            EnsureManagerForScene(SceneManager.GetActiveScene().name);
 
-            GameObject go = new GameObject("TRTracker_Manager");
-            DontDestroyOnLoad(go);
-            _managerRef = go.AddComponent<TrackerManager>();
-
-            LoadStatusBanner banner = new GameObject("TRTracker_LoadMsg").AddComponent<LoadStatusBanner>();
-            banner.ModName = "TRTracker";
-            banner.SlotIndex = 0;
-            DontDestroyOnLoad(banner.gameObject);
-
+            // Do NOT unsubscribe in OnDestroy: with BepInEx HideManagerGameObject=false,
+            // Unity destroys the bootstrap manager GO on the first scene transition, so this
+            // static handler must remain subscribed to recreate our manager in LoadingScene.
             SceneManager.sceneLoaded += OnPluginSceneLoaded;
         }
 
-        void OnDestroy()
-        {
-            SceneManager.sceneLoaded -= OnPluginSceneLoaded;
-        }
-
-        void OnPluginSceneLoaded(Scene scene, LoadSceneMode mode)
+        private static void OnPluginSceneLoaded(Scene scene, LoadSceneMode mode)
         {
             try
             {
@@ -64,24 +52,22 @@ namespace TRTracker
 
         void Update()
         {
-            // Fast path: once the manager survives bootstrap and is alive, do zero work per frame.
             if (_managerRef != null) return;
             if (Time.unscaledTime < _nextManagerCheck) return;
             _nextManagerCheck = Time.unscaledTime + 1f;
             EnsureManagerForScene(SceneManager.GetActiveScene().name);
         }
 
-        private void EnsureManagerForScene(string sceneName)
+        private static void EnsureManagerForScene(string sceneName)
         {
             if (_managerRef != null) return;
             _managerRef = FindObjectOfType<TrackerManager>();
             if (_managerRef != null) return;
-            if (string.IsNullOrEmpty(sceneName)) return;
 
             GameObject go = new GameObject("TRTracker_Manager");
             DontDestroyOnLoad(go);
             _managerRef = go.AddComponent<TrackerManager>();
-            ModLog.WriteLine(LogPath, "Created manager for scene " + sceneName);
+            ModLog.WriteLine(LogPath, "Created manager for scene " + (string.IsNullOrEmpty(sceneName) ? "<init>" : sceneName));
         }
     }
 
@@ -94,6 +80,7 @@ namespace TRTracker
 
         private Coroutine _refreshLoop;
         private bool _showUI = true;
+        private static bool _bannerShown;
 
         void Awake()
         {
@@ -128,6 +115,14 @@ namespace TRTracker
 
         void Start()
         {
+            if (!_bannerShown)
+            {
+                _bannerShown = true;
+                LoadStatusBanner banner = new GameObject("TRTracker_LoadMsg").AddComponent<LoadStatusBanner>();
+                banner.ModName = "TRTracker";
+                banner.SlotIndex = 0;
+                DontDestroyOnLoad(banner.gameObject);
+            }
             CreateUI();
             EnsureRefreshLoop();
         }
@@ -262,7 +257,7 @@ namespace TRTracker
                 hTitle.transform.SetParent(header.transform, false);
                 Text ht = hTitle.AddComponent<Text>();
                 if (uiFont != null) ht.font = uiFont;
-                ht.text = "TR TAVERN TRACKER 2.5.0 (F1)";
+                ht.text = "TR TAVERN TRACKER 2.5.1 (F1)";
                 ht.alignment = TextAnchor.MiddleCenter;
                 ht.color = new Color(1f, 0.8f, 0.4f);
                 ht.fontSize = 14;
@@ -454,6 +449,7 @@ namespace TRTracker
 
                 t.text = "Waiting for game data...";
                 UI_OBJ.SetActive(_showUI);
+                ModLog.WriteLine(TRTrackerPlugin.LogPath, "UI created (font=" + (monoFont != null ? monoFont.name : "null") + ")");
             }
             catch (Exception ex)
             {

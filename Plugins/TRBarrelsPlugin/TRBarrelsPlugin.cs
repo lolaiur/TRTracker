@@ -14,7 +14,7 @@ using TRShared;
 
 namespace TRBarrels
 {
-    [BepInPlugin("com.lolaiur.trbarrels", "Tavern Barrels", "2.5.0")]
+    [BepInPlugin("com.lolaiur.trbarrels", "Tavern Barrels", "2.5.1")]
     [BepInProcess("TravellersRest.exe")]
     public class TRBarrelsPlugin : BaseUnityPlugin
     {
@@ -22,20 +22,14 @@ namespace TRBarrels
         public static GameObject UI_OBJ;
         public static string LogPath;
 
-        private bool _showUI = true;
-        private BarrelManager _manager;
+        private static BarrelManager _managerRef;
 
         void Awake()
         {
             Instance = this;
             LogPath = Path.Combine(Path.Combine(Paths.GameRootPath, "ModLogs"), "barrels_debug.txt");
-            ModLog.Init(LogPath, "TRBarrels 2.5.0");
-            Logger.LogInfo("TRBarrels 2.5.0");
-
-            LoadStatusBanner banner = new GameObject("TRBarrels_LoadMsg").AddComponent<LoadStatusBanner>();
-            banner.ModName = "TRBarrels";
-            banner.SlotIndex = 1;
-            DontDestroyOnLoad(banner.gameObject);
+            ModLog.Init(LogPath, "TRBarrels 2.5.1");
+            Logger.LogInfo("TRBarrels 2.5.1");
 
             try
             {
@@ -46,35 +40,38 @@ namespace TRBarrels
                 ModLog.WriteLine(LogPath, "Harmony patch error (will fall back to scene scan): " + ex.Message);
             }
 
+            EnsureManager();
+
+            // Do NOT unsubscribe in OnDestroy: with BepInEx HideManagerGameObject=false,
+            // Unity destroys the bootstrap manager GO on the first scene transition.
             SceneManager.sceneLoaded += OnSceneLoaded;
         }
 
-        void OnDestroy()
+        private static void EnsureManager()
         {
-            SceneManager.sceneLoaded -= OnSceneLoaded;
+            if (_managerRef != null) return;
+            _managerRef = FindObjectOfType<BarrelManager>();
+            if (_managerRef != null) return;
+
+            GameObject go = new GameObject("TRBarrels_Manager");
+            DontDestroyOnLoad(go);
+            _managerRef = go.AddComponent<BarrelManager>();
         }
 
-        void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+        private static void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
             BarrelRegistry.OnSceneLoaded();
-            CreateUI();
-            if (_manager != null) _manager.OnSceneChanged();
-        }
-
-        void Update()
-        {
-            if (Input.GetKeyDown(KeyCode.F2))
+            if (_managerRef == null)
             {
-                _showUI = !_showUI;
-                if (UI_OBJ != null)
-                {
-                    UI_OBJ.SetActive(_showUI);
-                    if (_showUI && _manager != null) _manager.TriggerImmediateRefresh();
-                }
+                EnsureManager();
+            }
+            else
+            {
+                _managerRef.OnSceneChanged();
             }
         }
 
-        void CreateUI()
+        internal static void CreateUIForManager(BarrelManager mgr)
         {
             if (UI_OBJ != null) return;
             try
@@ -145,7 +142,7 @@ namespace TRBarrels
                 hTitle.transform.SetParent(header.transform, false);
                 Text ht = hTitle.AddComponent<Text>();
                 if (uiFont != null) ht.font = uiFont;
-                ht.text = "TR AGING TRACKER 2.5.0 (F2)";
+                ht.text = "TR AGING TRACKER 2.5.1 (F2)";
                 ht.alignment = TextAnchor.MiddleCenter;
                 ht.color = new Color(1f, 0.8f, 0.4f);
                 ht.fontSize = 14;
@@ -331,16 +328,16 @@ namespace TRBarrels
                 ch.Label = btnLabel;
                 btn.onClick.AddListener(ch.OnToggle);
 
-                // === MANAGER & PROPORTIONAL COLUMNS ===
-                _manager = panel.AddComponent<BarrelManager>();
-                _manager.ContentRect = contentRT;
-                _manager.SummaryText = summaryText;
-                _manager.TextName = CreateProportionalColumn(content.transform, "ColName", monoFont, 0.01f, 0.54f, TextAnchor.UpperLeft);
-                _manager.TextStage = CreateProportionalColumn(content.transform, "ColStage", monoFont, 0.55f, 0.77f, TextAnchor.UpperCenter);
-                _manager.TextTime = CreateProportionalColumn(content.transform, "ColTime", monoFont, 0.78f, 0.99f, TextAnchor.UpperRight);
+                // === WIRE MANAGER & PROPORTIONAL COLUMNS ===
+                mgr.ContentRect = contentRT;
+                mgr.SummaryText = summaryText;
+                mgr.TextName = CreateProportionalColumn(content.transform, "ColName", monoFont, 0.01f, 0.54f, TextAnchor.UpperLeft);
+                mgr.TextStage = CreateProportionalColumn(content.transform, "ColStage", monoFont, 0.55f, 0.77f, TextAnchor.UpperCenter);
+                mgr.TextTime = CreateProportionalColumn(content.transform, "ColTime", monoFont, 0.78f, 0.99f, TextAnchor.UpperRight);
 
                 UIRaycastUtil.Optimize(UI_OBJ);
-                UI_OBJ.SetActive(_showUI);
+                UI_OBJ.SetActive(mgr.ShowUI);
+                ModLog.WriteLine(LogPath, "UI created (font=" + (monoFont != null ? monoFont.name : "null") + ")");
             }
             catch (Exception ex)
             {
@@ -575,9 +572,11 @@ namespace TRBarrels
         public Text TextStage;
         public Text TextTime;
         public RectTransform ContentRect;
+        public bool ShowUI = true;
 
         private const float ListUpdateInterval = 2f;
         private float _nextUpdateTime = 0f;
+        private static bool _bannerShown;
 
         private readonly List<AgingBarrel> _activeBarrels = new List<AgingBarrel>(32);
         private readonly List<BarrelEntry> _entryPool = new List<BarrelEntry>(64);
@@ -614,10 +613,24 @@ namespace TRBarrels
             public int StageVal;
         }
 
+        void Start()
+        {
+            if (!_bannerShown)
+            {
+                _bannerShown = true;
+                LoadStatusBanner banner = new GameObject("TRBarrels_LoadMsg").AddComponent<LoadStatusBanner>();
+                banner.ModName = "TRBarrels";
+                banner.SlotIndex = 1;
+                DontDestroyOnLoad(banner.gameObject);
+            }
+            if (TRBarrelsPlugin.UI_OBJ == null) TRBarrelsPlugin.CreateUIForManager(this);
+        }
+
         public void OnSceneChanged()
         {
             _itemNameCache.Clear();
             _nextUpdateTime = 0f;
+            if (TRBarrelsPlugin.UI_OBJ == null) TRBarrelsPlugin.CreateUIForManager(this);
         }
 
         public void TriggerImmediateRefresh()
@@ -627,6 +640,17 @@ namespace TRBarrels
 
         void Update()
         {
+            if (Input.GetKeyDown(KeyCode.F2))
+            {
+                ShowUI = !ShowUI;
+                if (TRBarrelsPlugin.UI_OBJ != null)
+                {
+                    TRBarrelsPlugin.UI_OBJ.SetActive(ShowUI);
+                    if (ShowUI) _nextUpdateTime = 0f;
+                }
+            }
+
+            if (TRBarrelsPlugin.UI_OBJ == null) TRBarrelsPlugin.CreateUIForManager(this);
             if (TRBarrelsPlugin.UI_OBJ == null || !TRBarrelsPlugin.UI_OBJ.activeInHierarchy) return;
             if (Time.unscaledTime < _nextUpdateTime) return;
             _nextUpdateTime = Time.unscaledTime + ListUpdateInterval;

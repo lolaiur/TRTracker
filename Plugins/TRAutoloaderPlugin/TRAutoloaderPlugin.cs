@@ -59,37 +59,32 @@ namespace TRAutoloaderPlugin
 
             BarAutoloaderService.NotifySceneLoaded(SceneManager.GetActiveScene().name);
 
-            AutoloaderManager old = FindObjectOfType<AutoloaderManager>();
-            if (old != null) Destroy(old.gameObject);
+            EnsureManager();
+
+            // Do NOT unsubscribe in OnDestroy: with BepInEx HideManagerGameObject=false,
+            // Unity destroys the bootstrap manager GO on the first scene transition.
+            SceneManager.sceneLoaded += OnSceneLoaded;
+        }
+
+        private static void EnsureManager()
+        {
+            if (_managerRef != null) return;
+            _managerRef = FindObjectOfType<AutoloaderManager>();
+            if (_managerRef != null) return;
 
             GameObject go = new GameObject("TRAutoloader_Manager");
             DontDestroyOnLoad(go);
             _managerRef = go.AddComponent<AutoloaderManager>();
-
-            LoadStatusBanner banner = new GameObject("TRAutoloader_LoadMsg").AddComponent<LoadStatusBanner>();
-            banner.ModName = "TR Autoloader";
-            banner.SlotIndex = 4;
-            DontDestroyOnLoad(banner.gameObject);
-
-            SceneManager.sceneLoaded += OnSceneLoaded;
         }
 
-        void OnDestroy()
-        {
-            SceneManager.sceneLoaded -= OnSceneLoaded;
-        }
-
-        void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+        private static void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
             try
             {
                 BarAutoloaderService.NotifySceneLoaded(scene.name);
-                if (_managerRef == null) _managerRef = FindObjectOfType<AutoloaderManager>();
                 if (_managerRef == null)
                 {
-                    GameObject go = new GameObject("TRAutoloader_Manager");
-                    DontDestroyOnLoad(go);
-                    _managerRef = go.AddComponent<AutoloaderManager>();
+                    EnsureManager();
                 }
                 else
                 {
@@ -121,11 +116,20 @@ namespace TRAutoloaderPlugin
 
         private readonly StringBuilder _infoSb = new StringBuilder(512);
         private string _lastInfoText;
+        private static bool _bannerShown;
 
         void Start()
         {
             try
             {
+                if (!_bannerShown)
+                {
+                    _bannerShown = true;
+                    LoadStatusBanner banner = new GameObject("TRAutoloader_LoadMsg").AddComponent<LoadStatusBanner>();
+                    banner.ModName = "TR Autoloader";
+                    banner.SlotIndex = 4;
+                    DontDestroyOnLoad(banner.gameObject);
+                }
                 CreateUI();
                 EnsureGameLoop();
             }
@@ -500,6 +504,7 @@ namespace TRAutoloaderPlugin
 
                 UIRaycastUtil.Optimize(_uiObj);
                 _uiObj.SetActive(_showUI);
+                ModLog.WriteLine(Plugin.LogPath, "UI created (font=" + (uiFont != null ? uiFont.name : "null") + ")");
             }
             catch (Exception ex)
             {
@@ -2208,6 +2213,6 @@ namespace TRAutoloaderPlugin
     {
         public const string PLUGIN_GUID = "com.lolaiur.trautoloader";
         public const string PLUGIN_NAME = "TR Autoloader";
-        public const string PLUGIN_VERSION = "2.5.0";
+        public const string PLUGIN_VERSION = "2.5.1";
     }
 }

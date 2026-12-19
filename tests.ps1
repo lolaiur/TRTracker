@@ -15,7 +15,7 @@ $ProjectRoot = $PSScriptRoot
 $PluginsDir = Join-Path $ProjectRoot "Plugins"
 $DllDir = Join-Path $ProjectRoot "dll"
 $BuildDir = Join-Path $ProjectRoot "build"
-$ExpectedVersion = "2.5.0"
+$ExpectedVersion = "2.5.1"
 
 $SourceFiles = @(
     "Shared\TRWindowKit.cs",
@@ -90,6 +90,21 @@ function Test-PreBuild {
     Assert-True ($AutoCode -notmatch 'FindObjectOfType<HalloweenEvent>') "TRAutoloader avoids FindObjectOfType<HalloweenEvent>"
     Assert-True ($AutoCode -notmatch 'FindObjectsOfType<BanquetBarrel>') "TRAutoloader avoids FindObjectsOfType<BanquetBarrel>"
     Assert-True ($AutoCode -notmatch 'yield return new WaitForSecondsRealtime') "TRAutoloader caches WaitForSecondsRealtime outside loop"
+
+    # Regression check: BepInEx HideManagerGameObject=false destroys plugin GOs on bootstrap scene
+    # transition, so plugins MUST NOT unsubscribe SceneManager.sceneLoaded inside plugin OnDestroy().
+    $BootstrapPlugins = @(
+        "Plugins\TRTrackerPlugin\TRTrackerPlugin.cs",
+        "Plugins\TRBarPlugin\TRBarPlugin.cs",
+        "Plugins\TRBarrelsPlugin\TRBarrelsPlugin.cs",
+        "Plugins\TRStatsPlugin\TRStatsPlugin.cs",
+        "Plugins\TRAutoloaderPlugin\TRAutoloaderPlugin.cs"
+    )
+    foreach ($RelPath in $BootstrapPlugins) {
+        $Code = ((Get-Content -LiteralPath (Join-Path $ProjectRoot $RelPath)) -replace '//.*$', '') -join "`n"
+        $PluginBlock = $Code -split 'public class (TrackerManager|BarTrackerManager|BarrelManager|StatsManager|AutoloaderManager)' | Select-Object -First 1
+        Assert-True ($PluginBlock -notmatch 'sceneLoaded\s*-=') "Plugin class does not unsubscribe sceneLoaded on bootstrap destroy ($RelPath)"
+    }
 
     Write-Host "`n--- 2. Live Game Assembly Obfuscation Audit ---" -ForegroundColor Cyan
     $AuditScript = Join-Path $ProjectRoot "scripts\audit-obfuscation.ps1"
