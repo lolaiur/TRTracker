@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.5.1
+
+Supports game version 0.7.7.6.1.
+
+### Fixes
+- **All five plugins**: Fixed panels not appearing on game launch under default BepInEx (`HideManagerGameObject = false`). Unity destroys the bootstrap `BepInEx_Manager` object on the initial `LoadingScene` transition; the `OnDestroy` handlers added in 2.5.0 unsubscribed `SceneManager.sceneLoaded`, preventing managers and UI panels from recreating after bootstrap. All five plugins now use persistent static `sceneLoaded` handlers and defer startup banners until each surviving manager's `Start()`.
+- **TRBarrels**: Moved `F2` hotkey handling onto the persistent `TRBarrels_Manager` object so `F2` continues toggling reliably even after bootstrap cleanup.
+
 ## 2.5.0
 
 Supports game version 0.7.7.6.1. Major performance overhaul, obfuscation-resilient lookups, UI fixes, and feature additions across all five plugins.

@@ -13,7 +13,7 @@ using TRShared;
 
 namespace TRBarPlugin
 {
-    [BepInPlugin("com.lolaiur.trbar", "TRBar", "2.5.0")]
+    [BepInPlugin("com.lolaiur.trbar", "TRBar", "2.5.1")]
     [BepInProcess("TravellersRest.exe")]
     public class TRBarPlugin : BaseUnityPlugin
     {
@@ -23,39 +23,34 @@ namespace TRBarPlugin
         void Awake()
         {
             LogPath = Path.Combine(Path.Combine(Paths.GameRootPath, "ModLogs"), "bar_debug.txt");
-            ModLog.Init(LogPath, "TRBar 2.5.0");
-            Logger.LogInfo("TRBar 2.5.0");
+            ModLog.Init(LogPath, "TRBar 2.5.1");
+            Logger.LogInfo("TRBar 2.5.1");
 
-            BarTrackerManager old = FindObjectOfType<BarTrackerManager>();
-            if (old != null) Destroy(old.gameObject);
+            EnsureManager();
+
+            // Do NOT unsubscribe in OnDestroy: with BepInEx HideManagerGameObject=false,
+            // Unity destroys the bootstrap manager GO on the first scene transition.
+            SceneManager.sceneLoaded += OnSceneLoaded;
+        }
+
+        private static void EnsureManager()
+        {
+            if (_managerRef != null) return;
+            _managerRef = FindObjectOfType<BarTrackerManager>();
+            if (_managerRef != null) return;
 
             GameObject go = new GameObject("TRBar_Tracker");
             DontDestroyOnLoad(go);
             _managerRef = go.AddComponent<BarTrackerManager>();
-
-            LoadStatusBanner banner = new GameObject("TRBar_LoadMsg").AddComponent<LoadStatusBanner>();
-            banner.ModName = "TRBar";
-            banner.SlotIndex = 2;
-            DontDestroyOnLoad(banner.gameObject);
-
-            SceneManager.sceneLoaded += OnSceneLoaded;
         }
 
-        void OnDestroy()
-        {
-            SceneManager.sceneLoaded -= OnSceneLoaded;
-        }
-
-        void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+        private static void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
             try
             {
-                if (_managerRef == null) _managerRef = FindObjectOfType<BarTrackerManager>();
                 if (_managerRef == null)
                 {
-                    GameObject go = new GameObject("TRBar_Tracker");
-                    DontDestroyOnLoad(go);
-                    _managerRef = go.AddComponent<BarTrackerManager>();
+                    EnsureManager();
                 }
                 else
                 {
@@ -127,11 +122,20 @@ namespace TRBarPlugin
 
         private readonly StringBuilder _sb = new StringBuilder(1024);
         private string _lastText;
+        private static bool _bannerShown;
 
         void Start()
         {
             try
             {
+                if (!_bannerShown)
+                {
+                    _bannerShown = true;
+                    LoadStatusBanner banner = new GameObject("TRBar_LoadMsg").AddComponent<LoadStatusBanner>();
+                    banner.ModName = "TRBar";
+                    banner.SlotIndex = 2;
+                    DontDestroyOnLoad(banner.gameObject);
+                }
                 CreateUI();
                 EnsureGameLoop();
             }
@@ -280,7 +284,7 @@ namespace TRBarPlugin
                 hTitle.transform.SetParent(header.transform, false);
                 Text ht = hTitle.AddComponent<Text>();
                 if (uiFont != null) ht.font = uiFont;
-                ht.text = "TR BAR TRACKER 2.5.0 (F3)";
+                ht.text = "TR BAR TRACKER 2.5.1 (F3)";
                 ht.alignment = TextAnchor.MiddleCenter;
                 ht.color = new Color(1f, 0.8f, 0.4f);
                 ht.fontSize = 14;
@@ -466,6 +470,7 @@ namespace TRBarPlugin
                 _mainText.text = "Waiting for data...";
                 UIRaycastUtil.Optimize(_uiObj);
                 _uiObj.SetActive(_showUI);
+                ModLog.WriteLine(TRBarPlugin.LogPath, "UI created (font=" + (monoFont != null ? monoFont.name : "null") + ")");
             }
             catch (Exception ex)
             {

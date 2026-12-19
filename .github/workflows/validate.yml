@@ -34,11 +34,11 @@ jobs:
     - name: Verify source file versions
       run: |
         echo "Checking plugin versions..."
-        grep -q 'BepInPlugin.*2\.5\.0' Plugins/TRTrackerPlugin/TRTrackerPlugin.cs && echo "✓ TRTrackerPlugin v2.5.0"
-        grep -q 'BepInPlugin.*2\.5\.0' Plugins/TRBarPlugin/TRBarPlugin.cs && echo "✓ TRBarPlugin v2.5.0"
-        grep -q 'BepInPlugin.*2\.5\.0' Plugins/TRBarrelsPlugin/TRBarrelsPlugin.cs && echo "✓ TRBarrelsPlugin v2.5.0"
-        grep -q 'PLUGIN_VERSION = "2\.5\.0"' Plugins/TRStatsPlugin/TRStatsPlugin.cs && echo "✓ TRStatsPlugin v2.5.0"
-        grep -q 'PLUGIN_VERSION = "2\.5\.0"' Plugins/TRAutoloaderPlugin/TRAutoloaderPlugin.cs && echo "✓ TRAutoloaderPlugin v2.5.0"
+        grep -q 'BepInPlugin.*2\.5\.1' Plugins/TRTrackerPlugin/TRTrackerPlugin.cs && echo "✓ TRTrackerPlugin v2.5.1"
+        grep -q 'BepInPlugin.*2\.5\.1' Plugins/TRBarPlugin/TRBarPlugin.cs && echo "✓ TRBarPlugin v2.5.1"
+        grep -q 'BepInPlugin.*2\.5\.1' Plugins/TRBarrelsPlugin/TRBarrelsPlugin.cs && echo "✓ TRBarrelsPlugin v2.5.1"
+        grep -q 'PLUGIN_VERSION = "2\.5\.1"' Plugins/TRStatsPlugin/TRStatsPlugin.cs && echo "✓ TRStatsPlugin v2.5.1"
+        grep -q 'PLUGIN_VERSION = "2\.5\.1"' Plugins/TRAutoloaderPlugin/TRAutoloaderPlugin.cs && echo "✓ TRAutoloaderPlugin v2.5.1"
 
     - name: Basic C# syntax validation
       run: |

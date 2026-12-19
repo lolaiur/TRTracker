@@ -90,18 +90,10 @@ namespace TRStats
             Patches.EmployeeWorkAvoidanceMultiplier.Value = 1.0f;
             Patches.SyncCachedConfig();
 
-            StatsManager old = FindObjectOfType<StatsManager>();
-            if (old != null) Destroy(old.gameObject);
+            EnsureManager();
 
-            GameObject go = new GameObject("TRStats_Manager");
-            DontDestroyOnLoad(go);
-            _managerRef = go.AddComponent<StatsManager>();
-
-            LoadStatusBanner banner = new GameObject("TRStats_LoadMsg").AddComponent<LoadStatusBanner>();
-            banner.ModName = "TRStats";
-            banner.SlotIndex = 3;
-            DontDestroyOnLoad(banner.gameObject);
-
+            // Do NOT unsubscribe in OnDestroy: with BepInEx HideManagerGameObject=false,
+            // Unity destroys the bootstrap manager GO on the first scene transition.
             SceneManager.sceneLoaded += OnSceneLoaded;
 
             try
@@ -115,23 +107,26 @@ namespace TRStats
             Patches.LogPatchDiagnostics();
         }
 
-        void OnDestroy()
+        private static void EnsureManager()
         {
-            SceneManager.sceneLoaded -= OnSceneLoaded;
+            if (_managerRef != null) return;
+            _managerRef = FindObjectOfType<StatsManager>();
+            if (_managerRef != null) return;
+
+            GameObject go = new GameObject("TRStats_Manager");
+            DontDestroyOnLoad(go);
+            _managerRef = go.AddComponent<StatsManager>();
         }
 
-        void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+        private static void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
             try
             {
                 Patches.ClearSceneCaches();
                 StatsManager.OnSceneChanged();
-                if (_managerRef == null) _managerRef = FindObjectOfType<StatsManager>();
                 if (_managerRef == null)
                 {
-                    GameObject go = new GameObject("TRStats_Manager");
-                    DontDestroyOnLoad(go);
-                    _managerRef = go.AddComponent<StatsManager>();
+                    EnsureManager();
                 }
                 else
                 {
@@ -334,10 +329,20 @@ namespace TRStats
             }
         }
 
+        private static bool _bannerShown;
+
         void Start()
         {
             try
             {
+                if (!_bannerShown)
+                {
+                    _bannerShown = true;
+                    LoadStatusBanner banner = new GameObject("TRStats_LoadMsg").AddComponent<LoadStatusBanner>();
+                    banner.ModName = "TRStats";
+                    banner.SlotIndex = 3;
+                    DontDestroyOnLoad(banner.gameObject);
+                }
                 CreateUI();
                 EnsureGameLoop();
             }
@@ -783,6 +788,7 @@ namespace TRStats
 
                 UIRaycastUtil.Optimize(_uiObj);
                 _uiObj.SetActive(_showUI);
+                ModLog.WriteLine(Plugin.LogPath, "UI created (font=" + (uiFont != null ? uiFont.name : "null") + ")");
             }
             catch (Exception ex)
             {
@@ -1658,6 +1664,6 @@ namespace TRStats
     {
         public const string PLUGIN_GUID = "com.trstats.mod";
         public const string PLUGIN_NAME = "TR Stats";
-        public const string PLUGIN_VERSION = "2.5.0";
+        public const string PLUGIN_VERSION = "2.5.1";
     }
 }
