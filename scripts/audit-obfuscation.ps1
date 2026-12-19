@@ -71,6 +71,24 @@ function Test-StaticMemberOfType {
     return $false
 }
 
+function Test-StaticFieldOfType {
+    param(
+        [string]$TypeName,
+        [string]$ValueTypeName
+    )
+
+    $type = Get-TypeSafe $TypeName
+    if (-not $type) { return $false }
+
+    foreach ($field in $type.GetFields($allFlags)) {
+        if ($field.FieldType.Name -eq $ValueTypeName -and $field.IsStatic) {
+            return $true
+        }
+    }
+
+    return $false
+}
+
 function Test-InstancePropertyOfType {
     param(
         [string]$TypeName,
@@ -210,7 +228,6 @@ function Test-WellWaterTargets {
     return $false
 }
 
-# True when the method contains a stfld to DeclaringTypeName::FieldName.
 function Test-MethodStoresField {
     param(
         [Reflection.MethodInfo]$Method,
@@ -253,8 +270,6 @@ function Test-MethodStoresField {
     return $false
 }
 
-# Mirrors PatchTargetFinder.FindFuelWriters: void X(int, bool) methods that store the fuel field.
-# TRStats patches every one of them, because the game spends fuel through SetFuel and its clones.
 function Get-FuelWriterCount {
     param([string]$TypeName)
 
@@ -272,8 +287,6 @@ function Get-FuelWriterCount {
     return $count
 }
 
-# Mirrors StatsManager.FindItemInstanceFactory: the no-arg ItemInstance factory on Item that the
-# given item type overrides. Without it, spawned fuel would be a plain ItemInstance.
 function Test-ItemFactoryOverride {
     param([string]$ItemTypeName)
 
@@ -309,78 +322,92 @@ function Test-CrafterReturnBucketTargets {
     return $false
 }
 
+# Mirrors TRBarrels.AgingLevelAccessor dynamic IL fallback: an int property on FoodInstance whose
+# setter loads ldc.i4.4 (0x1A) and NOT ldc.i4.5 (0x1B).
+function Test-FoodInstanceDynamicAgingProperty {
+    $type = Get-TypeSafe "FoodInstance"
+    if (-not $type) { return $false }
+
+    foreach ($prop in $type.GetProperties($declaredInstanceFlags)) {
+        if ($prop.PropertyType -ne [int] -or $prop.GetIndexParameters().Count -ne 0) { continue }
+        $getter = $prop.GetGetMethod($true)
+        $setter = $prop.GetSetMethod($true)
+        if (-not $getter -or -not $setter) { continue }
+        $body = $setter.GetMethodBody()
+        if ($body -eq $null) { continue }
+        $il = $body.GetILAsByteArray()
+        if ($il.Length -eq 0 -or $il.Length -gt 48) { continue }
+        $hasFour = $false
+        $hasFive = $false
+        foreach ($b in $il) {
+            if ($b -eq 0x1A) { $hasFour = $true }
+            elseif ($b -eq 0x1B) { $hasFive = $true }
+        }
+        if ($hasFour -and -not $hasFive) { return $true }
+    }
+    return $false
+}
+
 $targets = @(
-    [pscustomobject]@{ Plugin = "TRTracker"; Check = "TavernManager singleton"; Found = Test-StaticMemberOfType -TypeName "TavernManager" -ValueTypeName "TavernManager" },
-    [pscustomobject]@{ Plugin = "TRTracker"; Check = "TavernReputation singleton"; Found = Test-StaticMemberOfType -TypeName "TavernReputation" -ValueTypeName "TavernReputation" },
-    [pscustomobject]@{ Plugin = "TRTracker"; Check = "TavernServiceManager singleton"; Found = Test-StaticMemberOfType -TypeName "TavernServiceManager" -ValueTypeName "TavernServiceManager" },
-    [pscustomobject]@{ Plugin = "TRTracker"; Check = "TavernZonesManager singleton"; Found = Test-StaticMemberOfType -TypeName "TavernZonesManager" -ValueTypeName "TavernZonesManager" },
+    # TRTracker
+    [pscustomobject]@{ Plugin = "TRTracker"; Check = "TavernManager static singleton field"; Found = Test-StaticFieldOfType -TypeName "TavernManager" -ValueTypeName "TavernManager" },
+    [pscustomobject]@{ Plugin = "TRTracker"; Check = "TavernServiceManager static singleton field"; Found = Test-StaticFieldOfType -TypeName "TavernServiceManager" -ValueTypeName "TavernServiceManager" },
+    [pscustomobject]@{ Plugin = "TRTracker"; Check = "TavernZonesManager static singleton field"; Found = Test-StaticFieldOfType -TypeName "TavernZonesManager" -ValueTypeName "TavernZonesManager" },
     [pscustomobject]@{ Plugin = "TRTracker"; Check = "WorldTime GameDate source"; Found = Test-StaticMemberOfType -TypeName "WorldTime" -ValueTypeName "GameDate" },
-    [pscustomobject]@{ Plugin = "TRTracker"; Check = "WorldTime absolute time source"; Found = Test-StaticMemberOfType -TypeName "WorldTime" -ValueTypeName "UInt64" },
     [pscustomobject]@{ Plugin = "TRTracker"; Check = "WorldTime multiplier field"; Found = Test-MemberByName -TypeName "WorldTime" -MemberName "multiplier" -MemberKind "Field" },
     [pscustomobject]@{ Plugin = "TRTracker"; Check = "WorldTime.SetTimeMultiplier"; Found = Test-MemberByName -TypeName "WorldTime" -MemberName "SetTimeMultiplier" -MemberKind "Method" },
-    [pscustomobject]@{ Plugin = "TRTracker"; Check = "TavernReputation level property"; Found = Test-InstancePropertyOfType -TypeName "TavernReputation" -ValueTypeName "Int32" },
-    [pscustomobject]@{ Plugin = "TRTracker"; Check = "TavernReputation XP field"; Found = Test-InstanceFieldOfType -TypeName "TavernReputation" -ValueTypeName "Int32" },
+    [pscustomobject]@{ Plugin = "TRTracker"; Check = "Money.GetGold / GetSilver / GetCopper"; Found = ((Test-MemberByName -TypeName "Money" -MemberName "GetGold" -MemberKind "Method") -and (Test-MemberByName -TypeName "Money" -MemberName "GetSilver" -MemberKind "Method") -and (Test-MemberByName -TypeName "Money" -MemberName "GetCopper" -MemberKind "Method")) },
+    [pscustomobject]@{ Plugin = "TRTracker"; Check = "TavernReputation.GetMilestone / GetReputationExp / GetReputationExpMax"; Found = ((Test-MemberByName -TypeName "TavernReputation" -MemberName "GetMilestone" -MemberKind "Method") -and (Test-MemberByName -TypeName "TavernReputation" -MemberName "GetReputationExp" -MemberKind "Method") -and (Test-MemberByName -TypeName "TavernReputation" -MemberName "GetReputationExpMax" -MemberKind "Method")) },
+    [pscustomobject]@{ Plugin = "TRTracker"; Check = "TavernManager._open field"; Found = Test-MemberByName -TypeName "TavernManager" -MemberName "_open" -MemberKind "Field" },
     [pscustomobject]@{ Plugin = "TRTracker"; Check = "TavernManager heat property"; Found = Test-InstancePropertyOfType -TypeName "TavernManager" -ValueTypeName "HeatLevel" },
     [pscustomobject]@{ Plugin = "TRTracker"; Check = "TavernManager dirt property"; Found = Test-InstancePropertyOfType -TypeName "TavernManager" -ValueTypeName "DirtLevel" },
-    [pscustomobject]@{ Plugin = "TRTracker"; Check = "TavernManager open hook"; Found = Test-MemberByName -TypeName "TavernManager" -MemberName "get_open" -MemberKind "Method" },
-    [pscustomobject]@{ Plugin = "TRBar"; Check = "TavernManager open field"; Found = Test-MemberByName -TypeName "TavernManager" -MemberName "_open" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRBar"; Check = "DrinkDispenser slots"; Found = Test-MemberByName -TypeName "DrinkDispenser" -MemberName "slots" -MemberKind "Field" },
+
+    # TRBar
+    [pscustomobject]@{ Plugin = "TRBar"; Check = "DrinkDispensersManager singleton + allDrinkDispensers"; Found = ((Test-StaticFieldOfType -TypeName "DrinkDispensersManager" -ValueTypeName "DrinkDispensersManager") -and (Test-MemberByName -TypeName "DrinkDispensersManager" -MemberName "allDrinkDispensers" -MemberKind "Field")) },
+    [pscustomobject]@{ Plugin = "TRBar"; Check = "DrinkDispenser slots + _spriteColor"; Found = ((Test-MemberByName -TypeName "DrinkDispenser" -MemberName "slots" -MemberKind "Field") -and (Test-MemberByName -TypeName "DrinkDispenser" -MemberName "_spriteColor" -MemberKind "Field")) },
     [pscustomobject]@{ Plugin = "TRBar"; Check = "BarMenuInventory.GetInstance"; Found = Test-MemberByName -TypeName "BarMenuInventory" -MemberName "GetInstance" -MemberKind "Method" },
     [pscustomobject]@{ Plugin = "TRBar"; Check = "Food.halloweenFood"; Found = Test-MemberByName -TypeName "Food" -MemberName "halloweenFood" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRBar"; Check = "HalloweenEvent type"; Found = ($null -ne $assembly.GetType("HalloweenEvent")) },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "CropSetter crop property"; Found = Test-InstancePropertyOfType -TypeName "CropSetter" -ValueTypeName "Crop" },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "Crafter.fuel field"; Found = Test-MemberByName -TypeName "Crafter" -MemberName "fuel" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "Crafter.SetFuel"; Found = Test-MemberByName -TypeName "Crafter" -MemberName "SetFuel" -MemberKind "Method" },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "Dynamic crafter fuel writers"; Found = ((Get-FuelWriterCount -TypeName "Crafter") -gt 0) },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "Crafter.arcaneCrafter"; Found = Test-MemberByName -TypeName "Crafter" -MemberName "arcaneCrafter" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "MagicBookStand.fuel field"; Found = Test-MemberByName -TypeName "MagicBookStand" -MemberName "fuel" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "MagicBookStand.SetFuel"; Found = Test-MemberByName -TypeName "MagicBookStand" -MemberName "SetFuel" -MemberKind "Method" },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "Dynamic book stand fuel writers"; Found = ((Get-FuelWriterCount -TypeName "MagicBookStand") -gt 0) },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "Fuel.isMagical"; Found = Test-MemberByName -TypeName "Fuel" -MemberName "isMagical" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "Fuel.fuelAmount"; Found = Test-MemberByName -TypeName "Fuel" -MemberName "fuelAmount" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "ItemDatabase.items"; Found = Test-MemberByName -TypeName "ItemDatabase" -MemberName "items" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "DroppedItem.SpawnDroppedItem"; Found = Test-MemberByName -TypeName "DroppedItem" -MemberName "SpawnDroppedItem" -MemberKind "Method" },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "Item factory overridden by Fuel"; Found = Test-ItemFactoryOverride -ItemTypeName "Fuel" },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "Item factory overridden by Food"; Found = Test-ItemFactoryOverride -ItemTypeName "Food" },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "Dynamic crafter bucket-return target"; Found = Test-CrafterReturnBucketTargets },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "Dynamic well water target"; Found = Test-WellWaterTargets },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "CommonReferences singleton"; Found = Test-StaticMemberOfType -TypeName "CommonReferences" -ValueTypeName "CommonReferences" },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "CommonReferences.bucketItem"; Found = Test-MemberByName -TypeName "CommonReferences" -MemberName "bucketItem" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "CommonReferences.bucketOfWaterItem"; Found = Test-MemberByName -TypeName "CommonReferences" -MemberName "bucketOfWaterItem" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "AnimalFeeder.CanFillWithWater"; Found = Test-MemberByName -TypeName "AnimalFeeder" -MemberName "CanFillWithWater" -MemberKind "Method" },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "AnimalFeederWater.FillFeeder"; Found = Test-MemberByName -TypeName "AnimalFeederWater" -MemberName "FillFeeder" -MemberKind "Method" },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "AnimalFeederWaterHenHouse.currentAmount"; Found = Test-MemberByName -TypeName "AnimalFeederWaterHenHouse" -MemberName "currentAmount" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "AnimalFeeder.maxAmount"; Found = Test-MemberByName -TypeName "AnimalFeeder" -MemberName "maxAmount" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "Container.allowedItemsList"; Found = Test-MemberByName -TypeName "Container" -MemberName "allowedItemsList" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "Container.GetNumberOfItems"; Found = Test-MemberByName -TypeName "Container" -MemberName "GetNumberOfItems" -MemberKind "Method" },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "Item.nameId"; Found = Test-MemberByName -TypeName "Item" -MemberName "nameId" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRBarrels"; Check = "AgingBarrel.inputSlot"; Found = Test-MemberByName -TypeName "AgingBarrel" -MemberName "inputSlot" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRBarrels"; Check = "AgingBarrel.timer"; Found = Test-MemberByName -TypeName "AgingBarrel" -MemberName "timer" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRBarrels"; Check = "FoodInstance aging-level member (obfuscated canary: JBLCDOEDODA, prop-or-field)"; Found = ((Test-MemberByName -TypeName "FoodInstance" -MemberName "JBLCDOEDODA" -MemberKind "Property") -or (Test-MemberByName -TypeName "FoodInstance" -MemberName "JBLCDOEDODA" -MemberKind "Field")) },
-    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "FoodInstance cached-price field (obfuscated canary: KEPEKHAMHBI)"; Found = Test-MemberByName -TypeName "FoodInstance" -MemberName "KEPEKHAMHBI" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "DrinkDispenser.isBeerTap"; Found = Test-MemberByName -TypeName "DrinkDispenser" -MemberName "isBeerTap" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "DrinkDispenser slots"; Found = Test-MemberByName -TypeName "DrinkDispenser" -MemberName "slots" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "BanquetBarrel slots"; Found = Test-MemberByName -TypeName "BanquetBarrel" -MemberName "slots" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "BarMenuInventory.GetInstance"; Found = Test-MemberByName -TypeName "BarMenuInventory" -MemberName "GetInstance" -MemberKind "Method" },
-    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "TavernZonesManager singleton"; Found = Test-StaticMemberOfType -TypeName "TavernZonesManager" -ValueTypeName "TavernZonesManager" },
-    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "TavernZone.zoneType"; Found = Test-MemberByName -TypeName "TavernZone" -MemberName "zoneType" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "Placeable.guidString"; Found = Test-MemberByName -TypeName "Placeable" -MemberName "guidString" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "Placeable.GetCurrentTavernZone"; Found = Test-MemberByName -TypeName "Placeable" -MemberName "GetCurrentTavernZone" -MemberKind "Method" },
-    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "ItemContainer.bigContainer"; Found = Test-MemberByName -TypeName "ItemContainer" -MemberName "bigContainer" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "Food.halloweenFood"; Found = Test-MemberByName -TypeName "Food" -MemberName "halloweenFood" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "HalloweenEvent type"; Found = ($null -ne $assembly.GetType("HalloweenEvent")) },
-    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "DrinkDispenser container-updated field"; Found = Test-MemberByName -TypeName "DrinkDispenser" -MemberName "DrinkDispenserContainerUpdated" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "OnlineManager.PlayingOnline"; Found = Test-MemberByName -TypeName "OnlineManager" -MemberName "PlayingOnline" -MemberKind "Method" },
-    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "OnlineManager.IsMasterClient"; Found = Test-MemberByName -TypeName "OnlineManager" -MemberName "IsMasterClient" -MemberKind "Method" },
-    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "OnlineSlotsManager.instance"; Found = Test-MemberByName -TypeName "OnlineSlotsManager" -MemberName "instance" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "OnlineSlotsManager.SendSlot"; Found = Test-MemberByName -TypeName "OnlineSlotsManager" -MemberName "SendSlot" -MemberKind "Method" }
+    [pscustomobject]@{ Plugin = "TRBar"; Check = "HalloweenEvent static singleton field"; Found = Test-StaticFieldOfType -TypeName "HalloweenEvent" -ValueTypeName "HalloweenEvent" },
+    [pscustomobject]@{ Plugin = "TRBar"; Check = "Trends static singleton + HasUnlockedTrends + IsTrendingMeal + IsUnpopularTrendingMeal"; Found = ((Test-StaticFieldOfType -TypeName "Trends" -ValueTypeName "Trends") -and (Test-MemberByName -TypeName "Trends" -MemberName "HasUnlockedTrends" -MemberKind "Method") -and (Test-MemberByName -TypeName "Trends" -MemberName "IsTrendingMeal" -MemberKind "Method") -and (Test-MemberByName -TypeName "Trends" -MemberName "IsUnpopularTrendingMeal" -MemberKind "Method")) },
+    [pscustomobject]@{ Plugin = "TRBar"; Check = "Slot.Stack property"; Found = Test-MemberByName -TypeName "Slot" -MemberName "Stack" -MemberKind "Property" },
+
+    # TRBarrels
+    [pscustomobject]@{ Plugin = "TRBarrels"; Check = "WorldTime absolute time source (UInt64)"; Found = Test-StaticMemberOfType -TypeName "WorldTime" -ValueTypeName "UInt64" },
+    [pscustomobject]@{ Plugin = "TRBarrels"; Check = "AgingBarrel.inputSlot + timer + OnEnable + OnDisable"; Found = ((Test-MemberByName -TypeName "AgingBarrel" -MemberName "inputSlot" -MemberKind "Field") -and (Test-MemberByName -TypeName "AgingBarrel" -MemberName "timer" -MemberKind "Field") -and (Test-MemberByName -TypeName "AgingBarrel" -MemberName "OnEnable" -MemberKind "Method") -and (Test-MemberByName -TypeName "AgingBarrel" -MemberName "OnDisable" -MemberKind "Method")) },
+    [pscustomobject]@{ Plugin = "TRBarrels"; Check = "Timer.totalMinToFinish + dateStartedMin"; Found = ((Test-MemberByName -TypeName "Timer" -MemberName "totalMinToFinish" -MemberKind "Field") -and (Test-MemberByName -TypeName "Timer" -MemberName "dateStartedMin" -MemberKind "Field")) },
+    [pscustomobject]@{ Plugin = "TRBarrels"; Check = "FoodInstance aging-level member (0.7.7.6 canary: FGAHADLHIDO)"; Found = ((Test-MemberByName -TypeName "FoodInstance" -MemberName "FGAHADLHIDO" -MemberKind "Property") -or (Test-MemberByName -TypeName "FoodInstance" -MemberName "FGAHADLHIDO" -MemberKind "Field")) },
+    [pscustomobject]@{ Plugin = "TRBarrels"; Check = "FoodInstance aging-level dynamic IL fallback"; Found = Test-FoodInstanceDynamicAgingProperty },
+
+    # TRStats
+    [pscustomobject]@{ Plugin = "TRStats"; Check = "CustomerStateEatingAtTable.EnterState + CustomerStateBase Customer field"; Found = ((Test-MemberByName -TypeName "CustomerStateEatingAtTable" -MemberName "EnterState" -MemberKind "Method") -and (Test-InstanceFieldOfType -TypeName "CustomerStateBase" -ValueTypeName "Customer")) },
+    [pscustomobject]@{ Plugin = "TRStats"; Check = "Barworker.Start + OnDestroy + static singleton"; Found = ((Test-MemberByName -TypeName "Barworker" -MemberName "Start" -MemberKind "Method") -and (Test-MemberByName -TypeName "Barworker" -MemberName "OnDestroy" -MemberKind "Method") -and (Test-StaticFieldOfType -TypeName "Barworker" -ValueTypeName "Barworker")) },
+    [pscustomobject]@{ Plugin = "TRStats"; Check = "Employee.Start + OnDestroy"; Found = ((Test-MemberByName -TypeName "Employee" -MemberName "Start" -MemberKind "Method") -and (Test-MemberByName -TypeName "Employee" -MemberName "OnDestroy" -MemberKind "Method")) },
+    [pscustomobject]@{ Plugin = "TRStats"; Check = "CropSetter crop property + Growable._currentGrowState"; Found = ((Test-InstancePropertyOfType -TypeName "CropSetter" -ValueTypeName "Crop") -and (Test-MemberByName -TypeName "Growable" -MemberName "_currentGrowState" -MemberKind "Field")) },
+    [pscustomobject]@{ Plugin = "TRStats"; Check = "FertileSoil.ChangeCropAppearanceIfWatered"; Found = Test-MemberByName -TypeName "FertileSoil" -MemberName "ChangeCropAppearanceIfWatered" -MemberKind "Method" },
+    [pscustomobject]@{ Plugin = "TRStats"; Check = "Crafter.fuel + SetFuel + arcaneCrafter + dynamic fuel writers"; Found = ((Test-MemberByName -TypeName "Crafter" -MemberName "fuel" -MemberKind "Field") -and (Test-MemberByName -TypeName "Crafter" -MemberName "SetFuel" -MemberKind "Method") -and (Test-MemberByName -TypeName "Crafter" -MemberName "arcaneCrafter" -MemberKind "Field") -and ((Get-FuelWriterCount -TypeName "Crafter") -gt 0)) },
+    [pscustomobject]@{ Plugin = "TRStats"; Check = "MagicBookStand.fuel + SetFuel + dynamic fuel writers"; Found = ((Test-MemberByName -TypeName "MagicBookStand" -MemberName "fuel" -MemberKind "Field") -and (Test-MemberByName -TypeName "MagicBookStand" -MemberName "SetFuel" -MemberKind "Method") -and ((Get-FuelWriterCount -TypeName "MagicBookStand") -gt 0)) },
+    [pscustomobject]@{ Plugin = "TRStats"; Check = "Fuel.isMagical + fuelAmount + ItemDatabase.items + DroppedItem.SpawnDroppedItem"; Found = ((Test-MemberByName -TypeName "Fuel" -MemberName "isMagical" -MemberKind "Field") -and (Test-MemberByName -TypeName "Fuel" -MemberName "fuelAmount" -MemberKind "Field") -and (Test-MemberByName -TypeName "ItemDatabase" -MemberName "items" -MemberKind "Field") -and (Test-MemberByName -TypeName "DroppedItem" -MemberName "SpawnDroppedItem" -MemberKind "Method")) },
+    [pscustomobject]@{ Plugin = "TRStats"; Check = "Item factory overridden by Fuel & Food"; Found = ((Test-ItemFactoryOverride -ItemTypeName "Fuel") -and (Test-ItemFactoryOverride -ItemTypeName "Food")) },
+    [pscustomobject]@{ Plugin = "TRStats"; Check = "Dynamic crafter bucket-return + well water targets"; Found = ((Test-CrafterReturnBucketTargets) -and (Test-WellWaterTargets)) },
+    [pscustomobject]@{ Plugin = "TRStats"; Check = "CommonReferences static singleton + bucket items"; Found = ((Test-StaticFieldOfType -TypeName "CommonReferences" -ValueTypeName "CommonReferences") -and (Test-MemberByName -TypeName "CommonReferences" -MemberName "bucketItem" -MemberKind "Field") -and (Test-MemberByName -TypeName "CommonReferences" -MemberName "bucketOfWaterItem" -MemberKind "Field")) },
+    [pscustomobject]@{ Plugin = "TRStats"; Check = "AnimalFeeder methods and fields"; Found = ((Test-MemberByName -TypeName "AnimalFeeder" -MemberName "CanFillWithWater" -MemberKind "Method") -and (Test-MemberByName -TypeName "AnimalFeederWater" -MemberName "FillFeeder" -MemberKind "Method") -and (Test-MemberByName -TypeName "AnimalFeederWaterHenHouse" -MemberName "currentAmount" -MemberKind "Field") -and (Test-MemberByName -TypeName "AnimalFeeder" -MemberName "maxAmount" -MemberKind "Field")) },
+    [pscustomobject]@{ Plugin = "TRStats"; Check = "MinePiecePool prewarm bool field + MinePiece._minePieceID"; Found = ((Test-InstanceFieldOfType -TypeName "MinePiecePool" -ValueTypeName "Boolean") -and (Test-MemberByName -TypeName "MinePiece" -MemberName "_minePieceID" -MemberKind "Field")) },
+
+    # TRAutoloader
+    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "FoodInstance cached-price field (0.7.7.6 canary: CFFANFCMBPL)"; Found = Test-MemberByName -TypeName "FoodInstance" -MemberName "CFFANFCMBPL" -MemberKind "Field" },
+    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "FoodInstance Price-typed field fallback"; Found = Test-InstanceFieldOfType -TypeName "FoodInstance" -ValueTypeName "Price" },
+    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "DrinkDispensersManager + BanquetDrinksManager fast lookups"; Found = ((Test-MemberByName -TypeName "DrinkDispensersManager" -MemberName "allDrinkDispensers" -MemberKind "Field") -and (Test-MemberByName -TypeName "BanquetDrinksManager" -MemberName "instance" -MemberKind "Field") -and (Test-MemberByName -TypeName "BanquetDrinksManager" -MemberName "banquetBarrels" -MemberKind "Field")) },
+    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "Container.CanFitItems + AddItemInstances"; Found = ((Test-MemberByName -TypeName "Container" -MemberName "CanFitItems" -MemberKind "Method") -and (Test-MemberByName -TypeName "Container" -MemberName "AddItemInstances" -MemberKind "Method")) },
+    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "DrinkDispenser.isBeerTap + slots + DrinkDispenserContainerUpdated"; Found = ((Test-MemberByName -TypeName "DrinkDispenser" -MemberName "isBeerTap" -MemberKind "Field") -and (Test-MemberByName -TypeName "DrinkDispenser" -MemberName "slots" -MemberKind "Field") -and (Test-MemberByName -TypeName "DrinkDispenser" -MemberName "DrinkDispenserContainerUpdated" -MemberKind "Field")) },
+    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "BanquetBarrel.slots + Placeable.guidString + ItemContainer.bigContainer"; Found = ((Test-MemberByName -TypeName "BanquetBarrel" -MemberName "slots" -MemberKind "Field") -and (Test-MemberByName -TypeName "Placeable" -MemberName "guidString" -MemberKind "Field") -and (Test-MemberByName -TypeName "ItemContainer" -MemberName "bigContainer" -MemberKind "Field")) },
+    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "OnlineManager + OnlineSlotsManager multiplayer sync"; Found = ((Test-MemberByName -TypeName "OnlineManager" -MemberName "PlayingOnline" -MemberKind "Method") -and (Test-MemberByName -TypeName "OnlineManager" -MemberName "IsMasterClient" -MemberKind "Method") -and (Test-MemberByName -TypeName "OnlineSlotsManager" -MemberName "instance" -MemberKind "Field") -and (Test-MemberByName -TypeName "OnlineSlotsManager" -MemberName "SendSlot" -MemberKind "Method")) }
 )
 
 Write-Host "Live assembly obfuscation audit" -ForegroundColor Cyan
 Write-Host "Assembly: $AssemblyPath" -ForegroundColor Cyan
 Write-Host ""
 
-$missing = $targets | Where-Object { -not $_.Found }
+$missing = @($targets | Where-Object { -not $_.Found })
 
 foreach ($target in $targets) {
     $status = if ($target.Found) { "FOUND" } else { "MISSING" }
@@ -390,10 +417,12 @@ foreach ($target in $targets) {
 
 Write-Host ""
 if ($missing.Count -eq 0) {
-    Write-Host "All tracked live-assembly checks passed." -ForegroundColor Green
+    Write-Host ("All {0} tracked live-assembly checks passed." -f $targets.Count) -ForegroundColor Green
+    exit 0
 } else {
     Write-Host ("Missing checks: {0}" -f $missing.Count) -ForegroundColor Red
     $missing | ForEach-Object {
         Write-Host ("- {0} :: {1}" -f $_.Plugin, $_.Check) -ForegroundColor Red
     }
+    exit 1
 }

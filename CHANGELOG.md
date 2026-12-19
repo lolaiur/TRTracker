@@ -1,5 +1,52 @@
 # Changelog
 
+## 2.5.0
+
+Supports game version 0.7.7.6.1. Major performance overhaul, obfuscation-resilient lookups, UI fixes, and feature additions across all five plugins.
+
+### Game 0.7.7.6.1 Compatibility & Obfuscation Resilience
+- **TRBarrels**: Updated the `FoodInstance` aging-level member (`JBLCDOEDODA` -> `FGAHADLHIDO`) and added an automatic IL-based structural fallback (resolving the `int` property clamped at 4) compiled to a typed delegate so future obfuscation passes keep working automatically.
+- **TRAutoloader**: Updated the `FoodInstance` cached-price field (`KEPEKHAMHBI` -> `CFFANFCMBPL`) and added a type-based fallback (`FieldType == typeof(Price)`) so future obfuscation renames resolve automatically.
+- **TRStats**: Updated `MinePiecePool` compatibility patch for 0.7.7.6 to also mark the pool's prewarm flag initialized, preventing lazy fallback to synchronous prewarming.
+- Updated `scripts/audit-obfuscation.ps1` to verify all 43 tracked game APIs, hooks, and obfuscation canaries (exiting non-zero on failure).
+
+### Extensive Performance Improvements
+- **Eliminated periodic full-scene `FindObjectsOfType` scans across all five mods**:
+  - **TRBar & TRAutoloader** now read `DrinkDispensersManager.allDrinkDispensers` and `BanquetDrinksManager.instance.banquetBarrels` in O(1), fixing a bug in TRAutoloader where empty banquet barrels triggered `FindObjectsOfType<DrinkDispenser>()` and `FindObjectsOfType<BanquetBarrel>()` on every single tick outside the Banquet event.
+  - **TRBar & TRAutoloader** check `HalloweenEvent` and `Trends` via cached O(1) static field reads instead of calling `FindObjectOfType<HalloweenEvent>()` every 10 seconds.
+  - **TRBarrels** now tracks active `AgingBarrel` instances via event-driven Harmony `OnEnable`/`OnDisable` hooks instead of scanning the scene every 5 seconds.
+  - **TRStats** replaced its 1-second `FindObjectsOfType<Customer>()` polling loop with an event-driven Harmony postfix on `CustomerStateEatingAtTable.EnterState` (and `TavernManager.customers` on live slider drags), and replaced its 5-second `FindObjectsOfType<Barworker>()` loop with `Barworker.Start`/`OnDestroy` hooks.
+  - **TRAutoloader** adds a retry cooldown when a configured loader container is missing from the scene so UI refreshes stop scanning for `ItemContainer` twice every 2 seconds.
+- **Eliminated hot-path reflection storms & per-tick allocations**:
+  - **TRAutoloader** no longer clones items via reflection before calling the read-only `Container.CanFitItems` (previously up to hundreds of reflected `FoodInstance` clones per tick).
+  - **TRAutoloader** now batches drink and food transfers (`Container.AddItemInstances` and atomic stack top-offs with zero wasted clones), firing dispenser callbacks (`DrinkDispenserContainerUpdated`) and multiplayer `SendSlot` syncs **once per batch** instead of up to 20 times in a single frame.
+  - **TRAutoloader** caches its `WaitForSecondsRealtime` yield object, reuses scratch collections, caches localized item labels, and stops writing synchronously to disk on every routine load.
+  - **TRTracker** calls `Money.GetGold/GetSilver/GetCopper` and `TavernReputation.GetMilestone/GetReputationExp/GetReputationExpMax` directly (removing all per-refresh Money/Reputation reflection), binds `WorldTime` / `HeatLevel` / `DirtLevel` to typed zero-boxing delegates, caches enum display names, and builds its text directly into a `StringBuilder`.
+  - **TRBarrels** uses strongly-typed direct access for `AgingBarrel`, `Slot`, `Timer`, and `Item.nameId`, reads `WorldTime` once per refresh instead of once per barrel slot, pools `BarrelEntry` objects, and caches localized item names.
+  - **TRBar** caches `TavernManager`, dispenser color hex strings, and localized item names, reads `Slot.Stack` directly, and pools `FoodData` objects.
+  - **TRStats** caches hot-path cheat flags as plain static fields (removing `ConfigEntry` lookups inside `Fireplace.Update` every frame), caches `CommonReferences`, `CropSetter`, and `Growable` reflection, and pauses its coroutine work completely when the F4 panel is hidden.
+- **Dirty-checked UI rendering & zero-GC startup banners (`Shared/TRWindowKit.cs`)**:
+  - All five panels compare their `StringBuilder` contents character-by-character before assigning `Text.text`, eliminating both string allocations and Unity Canvas mesh/layout rebuilds when nothing changed.
+  - Consolidated all duplicate window-chrome and `LoadStatusUI` classes into `Shared/TRWindowKit.cs` with cached `GUIStyle` and vertically stacked banners.
+
+### Bug Fixes & Feature Additions
+- **TRStats**: Fixed an exponential compounding bug in **Customer Speed** where re-multiplying remaining eat time every second caused `< 1x` to collapse prematurely and `> 1x` to extend eating indefinitely. Scaling is now mathematically exact.
+- **TRStats**: **Work Avoidance** now applies live to already-hired employees and restores true vanilla values on Reset. **Reset to Defaults** also restores Player 2 speed cleanly without firing intermediate slider callbacks. **Water All Crops** now refreshes crop visuals immediately. Added in-panel status feedback for crop/animal/apply actions.
+- **TRTracker**: Fixed cross-level XP tracking so leveling up preserves XP gained up to the level cap, and displays current/max XP progress (`XP: current/max (Lvl N)`).
+- **TRBar**: Added service-barrel (`slots[1]`) support alongside beer taps, plus **Trends** indicators (`▲` trending in green, `▼` unpopular in red).
+- **TRBarrels**: Added a live summary bar (`Grand R` / `Aging` / `Empty` counts) above the list.
+- **TRAutoloader**: Smart-fill now factors in active **Trends** (prioritizing trending dishes/drinks and deprioritizing unpopular ones). Fixed the Food Loader summary wrongly displaying `"Drinks:"` and `"inactive"` outside the Dining Room. Fixed `GetActiveDrinkCounts` to check the active slot on service barrels.
+
+### UI Fixes & Polish
+- **Resolution-independent dragging & resizing**: Window drag and resize deltas now divide by `Canvas.scaleFactor`, giving 1:1 cursor tracking on 1080p, 1440p, and 4K displays, with on-screen clamping so headers can never be dragged off-screen. `BringToFront` now runs on pointer-down instead of every drag pixel.
+- **Collapse fixes**: Collapsing a window now hides its vertical scrollbar and resize grip too (instead of leaving them floating below the title bar) and remembers any custom height you resized the panel to.
+- **TRAutoloader (F5)**: Added an in-panel **Refill Interval slider (2s–30s)**, **Scroll View**, **Resize Grip**, and non-overlapping top-right default placement.
+- **TRBarrels (F2)**: Switched columns to proportional anchors so resizing scales columns cleanly, prevented long names from bleeding into the Stage column, and fixed scroll content height calculation.
+- **TRStats (F4)**: Fixed initial slider value formatting (`1.00x`, `+0`, `+0%`, `2s`), added layout padding/spacing, and added button hover/press color transitions across all panels.
+
+### Tooling & Tests
+- Expanded `tests.ps1` to run code-health/regression assertions, live assembly obfuscation audit (`scripts/audit-obfuscation.ps1`), full build, .NET metadata checks, and SHA-256 hash verification across `dll/`, `build/`, and deployed `BepInEx/plugins/`.
+
 ## 2.4.0
 
 Supports game version 0.7.6.12.

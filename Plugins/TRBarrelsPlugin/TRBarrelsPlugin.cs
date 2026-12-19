@@ -1,8 +1,11 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Reflection;
+using System.Text;
 using BepInEx;
+using HarmonyLib;
 using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
@@ -11,38 +14,66 @@ using TRShared;
 
 namespace TRBarrels
 {
-    [BepInPlugin("com.lolaiur.trbarrels", "Tavern Barrels", "2.4.0")]
+    [BepInPlugin("com.lolaiur.trbarrels", "Tavern Barrels", "2.5.0")]
+    [BepInProcess("TravellersRest.exe")]
     public class TRBarrelsPlugin : BaseUnityPlugin
     {
         public static TRBarrelsPlugin Instance;
         public static GameObject UI_OBJ;
+        public static string LogPath;
+
+        private bool _showUI = true;
+        private BarrelManager _manager;
 
         void Awake()
         {
-             Instance = this;
-             var loadMsg = new GameObject("LoadMsg").AddComponent<LoadStatusUI>();
-             loadMsg.ModName = "TRBarrels";
-             DontDestroyOnLoad(loadMsg.gameObject);
-             SceneManager.sceneLoaded += OnSceneLoaded;
+            Instance = this;
+            LogPath = Path.Combine(Path.Combine(Paths.GameRootPath, "ModLogs"), "barrels_debug.txt");
+            ModLog.Init(LogPath, "TRBarrels 2.5.0");
+            Logger.LogInfo("TRBarrels 2.5.0");
+
+            LoadStatusBanner banner = new GameObject("TRBarrels_LoadMsg").AddComponent<LoadStatusBanner>();
+            banner.ModName = "TRBarrels";
+            banner.SlotIndex = 1;
+            DontDestroyOnLoad(banner.gameObject);
+
+            try
+            {
+                new Harmony("com.lolaiur.trbarrels").PatchAll();
+            }
+            catch (Exception ex)
+            {
+                ModLog.WriteLine(LogPath, "Harmony patch error (will fall back to scene scan): " + ex.Message);
+            }
+
+            SceneManager.sceneLoaded += OnSceneLoaded;
         }
-        
+
+        void OnDestroy()
+        {
+            SceneManager.sceneLoaded -= OnSceneLoaded;
+        }
+
         void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
+            BarrelRegistry.OnSceneLoaded();
             CreateUI();
+            if (_manager != null) _manager.OnSceneChanged();
         }
-        
-        private bool _showUI = true;
 
         void Update()
         {
-            if (Input.GetKeyDown(KeyCode.F2)) {
-                if (UI_OBJ != null) {
-                    _showUI = !_showUI;
+            if (Input.GetKeyDown(KeyCode.F2))
+            {
+                _showUI = !_showUI;
+                if (UI_OBJ != null)
+                {
                     UI_OBJ.SetActive(_showUI);
+                    if (_showUI && _manager != null) _manager.TriggerImmediateRefresh();
                 }
             }
         }
-        
+
         void CreateUI()
         {
             if (UI_OBJ != null) return;
@@ -56,121 +87,112 @@ namespace TRBarrels
                     DontDestroyOnLoad(es);
                 }
 
+                Font uiFont = UIFontUtil.GetUIFont();
+                Font monoFont = UIFontUtil.GetMonoFont(12);
+
                 UI_OBJ = new GameObject("TRBarrelsCanvas");
                 DontDestroyOnLoad(UI_OBJ);
-                
+
                 Canvas c = UI_OBJ.AddComponent<Canvas>();
                 c.renderMode = RenderMode.ScreenSpaceOverlay;
                 c.sortingOrder = 101;
+
                 CanvasScaler cs = UI_OBJ.AddComponent<CanvasScaler>();
                 cs.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
                 cs.referenceResolution = new Vector2(1920, 1080);
+
                 UI_OBJ.AddComponent<GraphicRaycaster>();
-                
+
                 // === MAIN PANEL ===
                 GameObject panel = new GameObject("BarrelsPanel");
                 panel.transform.SetParent(UI_OBJ.transform, false);
                 Image border = panel.AddComponent<Image>();
-                border.color = new Color(0.6f, 0.4f, 0.2f); 
+                border.color = new Color(0.6f, 0.4f, 0.2f);
                 border.raycastTarget = false;
                 RectTransform panelRT = panel.GetComponent<RectTransform>();
-                panelRT.anchorMin = new Vector2(0, 1); panelRT.anchorMax = new Vector2(0, 1);
-                panelRT.pivot = new Vector2(0, 1); 
-                panelRT.anchoredPosition = new Vector2(20, -560);
-                panelRT.sizeDelta = new Vector2(360, 400); // Standardized to Match TRTracker
+                panelRT.anchorMin = new Vector2(0, 1);
+                panelRT.anchorMax = new Vector2(0, 1);
+                panelRT.pivot = new Vector2(0, 1);
+                panelRT.anchoredPosition = new Vector2(20, -555);
+                panelRT.sizeDelta = new Vector2(360, 400);
 
                 // Background
                 GameObject bg = new GameObject("InnerBg");
                 bg.transform.SetParent(panel.transform, false);
                 Image bgImg = bg.AddComponent<Image>();
-                bgImg.color = new Color(0.15f, 0.1f, 0.05f, 0.98f); 
+                bgImg.color = new Color(0.15f, 0.1f, 0.05f, 0.98f);
                 bgImg.raycastTarget = true;
                 bg.AddComponent<WindowPointerFocus>();
                 RectTransform bgRT = bg.GetComponent<RectTransform>();
-                bgRT.anchorMin = Vector2.zero; bgRT.anchorMax = Vector2.one;
-                bgRT.offsetMin = new Vector2(2, 2); bgRT.offsetMax = new Vector2(-2, -2);
+                bgRT.anchorMin = Vector2.zero;
+                bgRT.anchorMax = Vector2.one;
+                bgRT.offsetMin = new Vector2(2, 2);
+                bgRT.offsetMax = new Vector2(-2, -2);
 
                 // === HEADER ===
                 GameObject header = new GameObject("Header");
                 header.transform.SetParent(bg.transform, false);
                 Image hImg = header.AddComponent<Image>();
-                hImg.color = new Color(0.25f, 0.15f, 0.05f, 1f); 
+                hImg.color = new Color(0.25f, 0.15f, 0.05f, 1f);
                 RectTransform headerRT = header.GetComponent<RectTransform>();
-                headerRT.anchorMin = new Vector2(0, 1); headerRT.anchorMax = new Vector2(1, 1);
+                headerRT.anchorMin = new Vector2(0, 1);
+                headerRT.anchorMax = new Vector2(1, 1);
                 headerRT.pivot = new Vector2(0, 1);
-                headerRT.anchoredPosition = new Vector2(0, 0);
-                headerRT.sizeDelta = new Vector2(0, 35); 
+                headerRT.anchoredPosition = Vector2.zero;
+                headerRT.sizeDelta = new Vector2(0, 30);
 
-                // Title
                 GameObject hTitle = new GameObject("Title");
                 hTitle.transform.SetParent(header.transform, false);
                 Text ht = hTitle.AddComponent<Text>();
-                ht.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
-                ht.text = "TR AGING TRACKER 2.4.0 (F2)";
+                if (uiFont != null) ht.font = uiFont;
+                ht.text = "TR AGING TRACKER 2.5.0 (F2)";
                 ht.alignment = TextAnchor.MiddleCenter;
                 ht.color = new Color(1f, 0.8f, 0.4f);
                 ht.fontSize = 14;
                 ht.raycastTarget = false;
                 RectTransform htRT = hTitle.GetComponent<RectTransform>();
-                if (htRT == null) htRT = hTitle.AddComponent<RectTransform>();
                 htRT.anchorMin = Vector2.zero;
                 htRT.anchorMax = Vector2.one;
-                htRT.sizeDelta = Vector2.zero;
                 htRT.offsetMin = Vector2.zero;
                 htRT.offsetMax = Vector2.zero;
 
-                WindowDestroyer drag = header.AddComponent<WindowDestroyer>(); 
-                drag.TargetMover = panelRT;
+                WindowDragger drag = header.AddComponent<WindowDragger>();
+                drag.TargetRect = panelRT;
 
                 // === BODY CONTAINER ===
                 GameObject body = new GameObject("Body");
                 body.transform.SetParent(bg.transform, false);
                 RectTransform bodyRT = body.AddComponent<RectTransform>();
-                bodyRT.anchorMin = Vector2.zero; bodyRT.anchorMax = Vector2.one;
-                bodyRT.offsetMin = Vector2.zero; bodyRT.offsetMax = new Vector2(0, -35); // Ends at bottom of header
+                bodyRT.anchorMin = Vector2.zero;
+                bodyRT.anchorMax = Vector2.one;
+                bodyRT.offsetMin = Vector2.zero;
+                bodyRT.offsetMax = new Vector2(0, -30);
+
+                // === SUMMARY BAR ===
+                GameObject summaryObj = new GameObject("Summary");
+                summaryObj.transform.SetParent(body.transform, false);
+                Text summaryText = summaryObj.AddComponent<Text>();
+                if (uiFont != null) summaryText.font = uiFont;
+                summaryText.fontSize = 11;
+                summaryText.color = new Color(0.85f, 0.8f, 0.7f);
+                summaryText.alignment = TextAnchor.MiddleCenter;
+                summaryText.raycastTarget = false;
+                summaryText.text = "Scanning barrels...";
+                RectTransform summaryRT = summaryObj.GetComponent<RectTransform>();
+                summaryRT.anchorMin = new Vector2(0, 1);
+                summaryRT.anchorMax = new Vector2(1, 1);
+                summaryRT.pivot = new Vector2(0.5f, 1);
+                summaryRT.anchoredPosition = new Vector2(0, -2);
+                summaryRT.sizeDelta = new Vector2(-10, 20);
 
                 // === SCROLL VIEW ===
                 GameObject scrollObj = new GameObject("Scroll View");
-                scrollObj.transform.SetParent(body.transform, false); // Child of Body
+                scrollObj.transform.SetParent(body.transform, false);
                 RectTransform scrollRT = scrollObj.AddComponent<RectTransform>();
-                scrollRT.anchorMin = Vector2.zero; scrollRT.anchorMax = Vector2.one;
-                scrollRT.offsetMin = new Vector2(5, 5); 
-                scrollRT.offsetMax = new Vector2(-15, -5); // Fills inner body
-
-                // --- COLLAPSE BUTTON ---
-                GameObject btnObj = new GameObject("CollapseBtn");
-                btnObj.transform.SetParent(header.transform, false); // Child of Header
-                Image btnImg = btnObj.AddComponent<Image>();
-                btnImg.color = new Color(0.18f, 0.28f, 0.18f, 1f);
-                RectTransform btnRT = btnObj.GetComponent<RectTransform>();
-                if (btnRT == null) btnRT = btnObj.AddComponent<RectTransform>();
-                
-                btnRT.anchorMin = new Vector2(1, 0.5f); btnRT.anchorMax = new Vector2(1, 0.5f);
-                btnRT.pivot = new Vector2(1, 0.5f);
-                btnRT.anchoredPosition = new Vector2(-5, 0);
-                btnRT.sizeDelta = new Vector2(18, 18);
-                
-                Button btn = btnObj.AddComponent<Button>();
-                btn.targetGraphic = btnImg;
-                GameObject btnLabelObj = new GameObject("Label");
-                btnLabelObj.transform.SetParent(btnObj.transform, false);
-                Text btnLabel = btnLabelObj.AddComponent<Text>();
-                btnLabel.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
-                btnLabel.text = "-";
-                btnLabel.alignment = TextAnchor.MiddleCenter;
-                btnLabel.color = Color.white;
-                btnLabel.fontStyle = FontStyle.Bold;
-                btnLabel.raycastTarget = false;
-                RectTransform btnLabelRT = btnLabelObj.GetComponent<RectTransform>();
-                btnLabelRT.anchorMin = Vector2.zero; btnLabelRT.anchorMax = Vector2.one;
-                btnLabelRT.offsetMin = Vector2.zero; btnLabelRT.offsetMax = Vector2.zero;
-                CollapseHandler ch = btnObj.AddComponent<CollapseHandler>();
-                ch.PanelRect = panelRT;
-                ch.ContentObj = body; // Toggle the whole body (Labels + Scroll)
-                ch.ExpandedHeight = 400; 
-                ch.CollapsedHeight = 35; 
-                ch.Label = btnLabel;
-                btn.onClick.AddListener(ch.OnToggle);
+                scrollRT.anchorMin = Vector2.zero;
+                scrollRT.anchorMax = Vector2.one;
+                scrollRT.offsetMin = new Vector2(5, 22);
+                scrollRT.offsetMax = new Vector2(-22, -24);
 
                 ScrollRect sr = scrollObj.AddComponent<ScrollRect>();
                 sr.horizontal = false;
@@ -179,74 +201,73 @@ namespace TRBarrels
                 sr.movementType = ScrollRect.MovementType.Elastic;
                 sr.elasticity = 0.1f;
                 sr.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHide;
-                sr.viewport = null; 
 
-                // Viewport
                 GameObject viewport = new GameObject("Viewport");
                 viewport.transform.SetParent(scrollObj.transform, false);
                 viewport.AddComponent<WindowPointerFocus>();
                 RectTransform viewRT = viewport.AddComponent<RectTransform>();
-                viewRT.anchorMin = Vector2.zero; viewRT.anchorMax = Vector2.one;
-                viewRT.sizeDelta = Vector2.zero;
-                viewRT.offsetMin = Vector2.zero; viewRT.offsetMax = Vector2.zero;
+                viewRT.anchorMin = Vector2.zero;
+                viewRT.anchorMax = Vector2.one;
+                viewRT.offsetMin = Vector2.zero;
+                viewRT.offsetMax = Vector2.zero;
                 viewport.AddComponent<RectMask2D>();
                 Image vImg = viewport.AddComponent<Image>();
-                vImg.color = new Color(0, 0, 0, 0); // Transparent raycast target for scrolling
+                vImg.color = new Color(0, 0, 0, 0);
                 vImg.raycastTarget = true;
                 sr.viewport = viewRT;
 
-                // Content
                 GameObject content = new GameObject("Content");
                 content.transform.SetParent(viewport.transform, false);
                 RectTransform contentRT = content.AddComponent<RectTransform>();
-                contentRT.anchorMin = new Vector2(0, 1); contentRT.anchorMax = new Vector2(1, 1);
+                contentRT.anchorMin = new Vector2(0, 1);
+                contentRT.anchorMax = new Vector2(1, 1);
                 contentRT.pivot = new Vector2(0, 1);
-                contentRT.sizeDelta = new Vector2(0, 0);
-                contentRT.offsetMin = Vector2.zero; contentRT.offsetMax = Vector2.zero;
+                contentRT.sizeDelta = new Vector2(0, 300);
                 sr.content = contentRT;
 
-                // === SCROLLBAR ===
+                // === SCROLLBAR (child of Body so collapse hides it cleanly) ===
                 GameObject scrollbarObj = new GameObject("Scrollbar Vertical");
-                scrollbarObj.transform.SetParent(bg.transform, false);
+                scrollbarObj.transform.SetParent(body.transform, false);
                 RectTransform sbRT = scrollbarObj.AddComponent<RectTransform>();
-                sbRT.anchorMin = new Vector2(1, 0); sbRT.anchorMax = new Vector2(1, 1);
+                sbRT.anchorMin = new Vector2(1, 0);
+                sbRT.anchorMax = new Vector2(1, 1);
                 sbRT.pivot = new Vector2(1, 1);
-                sbRT.anchoredPosition = new Vector2(-5, -60); 
-                sbRT.sizeDelta = new Vector2(15, -85);
-                
+                sbRT.anchoredPosition = new Vector2(-4, -24);
+                sbRT.sizeDelta = new Vector2(14, -46);
+
                 Image sbImg = scrollbarObj.AddComponent<Image>();
                 sbImg.color = new Color(0.1f, 0.1f, 0.1f, 0.5f);
                 sbImg.raycastTarget = false;
-                
+
                 Scrollbar sb = scrollbarObj.AddComponent<Scrollbar>();
                 sb.direction = Scrollbar.Direction.BottomToTop;
                 sr.verticalScrollbar = sb;
 
-                // Sliding Area
                 GameObject slidingArea = new GameObject("Sliding Area");
                 slidingArea.transform.SetParent(scrollbarObj.transform, false);
                 RectTransform slideRT = slidingArea.AddComponent<RectTransform>();
-                slideRT.anchorMin = Vector2.zero; slideRT.anchorMax = Vector2.one;
-                slideRT.sizeDelta = Vector2.zero;
-                slideRT.offsetMin = Vector2.zero; slideRT.offsetMax = Vector2.zero;
+                slideRT.anchorMin = Vector2.zero;
+                slideRT.anchorMax = Vector2.one;
+                slideRT.offsetMin = Vector2.zero;
+                slideRT.offsetMax = Vector2.zero;
 
-                // Handle
                 GameObject handle = new GameObject("Handle");
                 handle.transform.SetParent(slidingArea.transform, false);
                 RectTransform handleRT = handle.AddComponent<RectTransform>();
-                handleRT.sizeDelta = Vector2.zero;
-                handleRT.offsetMin = Vector2.zero; handleRT.offsetMax = Vector2.zero;
-                
+                handleRT.offsetMin = Vector2.zero;
+                handleRT.offsetMax = Vector2.zero;
+
                 Image handleImg = handle.AddComponent<Image>();
-                handleImg.color = new Color(0.4f, 0.4f, 0.4f, 0.8f);
+                handleImg.color = new Color(0.45f, 0.35f, 0.25f, 0.85f);
                 sb.handleRect = handleRT;
                 sb.targetGraphic = handleImg;
 
-                // --- RESIZE GRIP (Bottom-Right Triangle) ---
+                // --- RESIZE GRIP (child of Body so collapse hides it cleanly) ---
                 GameObject grip = new GameObject("ResizeGrip");
-                grip.transform.SetParent(bg.transform, false);
+                grip.transform.SetParent(body.transform, false);
                 RectTransform gripRT = grip.AddComponent<RectTransform>();
-                gripRT.anchorMin = new Vector2(1, 0); gripRT.anchorMax = new Vector2(1, 0);
+                gripRT.anchorMin = new Vector2(1, 0);
+                gripRT.anchorMax = new Vector2(1, 0);
                 gripRT.pivot = new Vector2(1, 0);
                 gripRT.anchoredPosition = Vector2.zero;
                 gripRT.sizeDelta = new Vector2(20, 20);
@@ -257,531 +278,634 @@ namespace TRBarrels
                 GameObject tri = new GameObject("Triangle");
                 tri.transform.SetParent(grip.transform, false);
                 Text triText = tri.AddComponent<Text>();
-                triText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+                if (uiFont != null) triText.font = uiFont;
                 triText.text = "\u25E2";
                 triText.fontSize = 16;
                 triText.color = new Color(1f, 0.9f, 0.7f, 0.8f);
                 triText.alignment = TextAnchor.MiddleCenter;
+                triText.raycastTarget = false;
                 RectTransform triRT = tri.GetComponent<RectTransform>();
-                triRT.anchorMin = Vector2.zero; triRT.anchorMax = Vector2.one;
+                triRT.anchorMin = Vector2.zero;
+                triRT.anchorMax = Vector2.one;
                 triRT.sizeDelta = Vector2.zero;
 
                 ResizeHandler rh = grip.AddComponent<ResizeHandler>();
                 rh.PanelRect = panelRT;
 
-                // === MANAGER ===
-                BarrelManager mgr = panel.AddComponent<BarrelManager>();
-                mgr.ContentRect = contentRT;
-                mgr.TextName = CreateColumn(content.transform, "ColName", 10, 165, TextAnchor.UpperLeft);
-                mgr.TextStage = CreateColumn(content.transform, "ColStage", 170, 235, TextAnchor.UpperCenter);
-                mgr.TextTime = CreateColumn(content.transform, "ColTime", 240, 330, TextAnchor.UpperRight);
+                // --- COLLAPSE BUTTON ---
+                GameObject btnObj = new GameObject("CollapseBtn");
+                btnObj.transform.SetParent(header.transform, false);
+                Image btnImg = btnObj.AddComponent<Image>();
+                btnImg.color = new Color(0.18f, 0.28f, 0.18f, 1f);
+                RectTransform btnRT = btnObj.GetComponent<RectTransform>();
+                btnRT.anchorMin = new Vector2(1, 0.5f);
+                btnRT.anchorMax = new Vector2(1, 0.5f);
+                btnRT.pivot = new Vector2(1, 0.5f);
+                btnRT.anchoredPosition = new Vector2(-5, 0);
+                btnRT.sizeDelta = new Vector2(18, 18);
+
+                Button btn = btnObj.AddComponent<Button>();
+                btn.targetGraphic = btnImg;
+                UIStyleUtil.ApplyButtonColors(btn, btnImg.color);
+
+                GameObject btnLabelObj = new GameObject("Label");
+                btnLabelObj.transform.SetParent(btnObj.transform, false);
+                Text btnLabel = btnLabelObj.AddComponent<Text>();
+                if (uiFont != null) btnLabel.font = uiFont;
+                btnLabel.text = "-";
+                btnLabel.alignment = TextAnchor.MiddleCenter;
+                btnLabel.color = Color.white;
+                btnLabel.fontStyle = FontStyle.Bold;
+                btnLabel.raycastTarget = false;
+                RectTransform btnLabelRT = btnLabelObj.GetComponent<RectTransform>();
+                btnLabelRT.anchorMin = Vector2.zero;
+                btnLabelRT.anchorMax = Vector2.one;
+                btnLabelRT.offsetMin = Vector2.zero;
+                btnLabelRT.offsetMax = Vector2.zero;
+
+                CollapseHandler ch = btnObj.AddComponent<CollapseHandler>();
+                ch.PanelRect = panelRT;
+                ch.ContentObj = body;
+                ch.ExpandedHeight = 400f;
+                ch.CollapsedHeight = 34f;
+                ch.Label = btnLabel;
+                btn.onClick.AddListener(ch.OnToggle);
+
+                // === MANAGER & PROPORTIONAL COLUMNS ===
+                _manager = panel.AddComponent<BarrelManager>();
+                _manager.ContentRect = contentRT;
+                _manager.SummaryText = summaryText;
+                _manager.TextName = CreateProportionalColumn(content.transform, "ColName", monoFont, 0.01f, 0.54f, TextAnchor.UpperLeft);
+                _manager.TextStage = CreateProportionalColumn(content.transform, "ColStage", monoFont, 0.55f, 0.77f, TextAnchor.UpperCenter);
+                _manager.TextTime = CreateProportionalColumn(content.transform, "ColTime", monoFont, 0.78f, 0.99f, TextAnchor.UpperRight);
+
                 UIRaycastUtil.Optimize(UI_OBJ);
+                UI_OBJ.SetActive(_showUI);
             }
-            catch {}
+            catch (Exception ex)
+            {
+                ModLog.WriteErrorThrottled(LogPath, "CreateUI", "CreateUI err: " + ex.Message, 30f);
+            }
         }
 
-        void CreateHeaderText(Transform parent, string txt, float xMin, float xMax, TextAnchor align)
-        {
-            GameObject go = new GameObject("H_"+txt);
-            go.transform.SetParent(parent, false);
-            Text t = go.AddComponent<Text>();
-            t.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
-            t.fontStyle = FontStyle.Bold;
-            t.fontSize = 14;
-            t.color = new Color(1f, 0.8f, 0.4f);
-            t.alignment = align; 
-            t.text = txt; // Fixed missing text assignment
-            
-            RectTransform rt = go.GetComponent<RectTransform>();
-            rt.anchorMin = new Vector2(0, 0); rt.anchorMax = new Vector2(0, 1);
-            rt.pivot = new Vector2(0, 0.5f);
-            rt.anchoredPosition = new Vector2(xMin, 0); // Removed Z offset
-            rt.sizeDelta = new Vector2(xMax - xMin, 0); 
-        }
-        
-        Text CreateColumn(Transform parent, string name, float xMin, float xMax, TextAnchor align)
+        private static Text CreateProportionalColumn(Transform parent, string name, Font font, float anchorMinX, float anchorMaxX, TextAnchor align)
         {
             GameObject go = new GameObject(name);
             go.transform.SetParent(parent, false);
             Text t = go.AddComponent<Text>();
             t.raycastTarget = false;
-            Font f = Resources.GetBuiltinResource<Font>("Arial.ttf");
-            try { Font con = Font.CreateDynamicFontFromOSFont("Consolas", 14); if (con != null) f = con; } catch {}
-            t.font = f;
+            if (font != null) t.font = font;
             t.fontStyle = FontStyle.Normal;
             t.fontSize = 12;
+            t.lineSpacing = 1.15f;
             t.color = Color.white;
             t.alignment = align;
             t.horizontalOverflow = HorizontalWrapMode.Overflow;
-            t.verticalOverflow = VerticalWrapMode.Overflow; 
-            
+            t.verticalOverflow = VerticalWrapMode.Overflow;
+
             RectTransform rt = go.GetComponent<RectTransform>();
-            rt.anchorMin = new Vector2(0, 1); 
-            rt.anchorMax = new Vector2(0, 1);
-            rt.pivot = new Vector2(0, 1);
-            rt.anchoredPosition = new Vector2(xMin, 0); // Removed Z offset
-            rt.sizeDelta = new Vector2(xMax - xMin, 0); 
-            
+            rt.anchorMin = new Vector2(anchorMinX, 1f);
+            rt.anchorMax = new Vector2(anchorMaxX, 1f);
+            rt.pivot = new Vector2(0.5f, 1f);
+            rt.offsetMin = Vector2.zero;
+            rt.offsetMax = Vector2.zero;
+
             ContentSizeFitter csf = go.AddComponent<ContentSizeFitter>();
             csf.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
             return t;
         }
     }
 
-    public static class WindowLayerUtil
+    // Event-driven registry of live AgingBarrel instances, populated via Harmony hooks on
+    // AgingBarrel.OnEnable / OnDisable so TRBarrels never has to call FindObjectsOfType on a timer.
+    internal static class BarrelRegistry
     {
-        public static void BringToFront(Component component)
-        {
-            if (component == null) return;
+        private static readonly HashSet<AgingBarrel> _barrels = new HashSet<AgingBarrel>();
+        private static readonly List<AgingBarrel> _deadScratch = new List<AgingBarrel>(8);
+        private static bool _harmonyActive;
+        private static bool _seededThisScene;
 
-            Canvas rootCanvas = component.GetComponentInParent<Canvas>();
-            if (rootCanvas != null && rootCanvas.isRootCanvas)
+        public static void Register(AgingBarrel barrel)
+        {
+            if (barrel == null) return;
+            _harmonyActive = true;
+            _barrels.Add(barrel);
+        }
+
+        public static void Unregister(AgingBarrel barrel)
+        {
+            if (barrel == null) return;
+            _barrels.Remove(barrel);
+        }
+
+        public static void OnSceneLoaded()
+        {
+            _seededThisScene = false;
+            PruneDead();
+        }
+
+        public static void EnsureSeeded(List<AgingBarrel> output)
+        {
+            if (!_seededThisScene && (!_harmonyActive || _barrels.Count == 0))
             {
-                rootCanvas.overrideSorting = true;
-                rootCanvas.sortingOrder = 1000 + (int)((DateTime.UtcNow.Ticks / TimeSpan.TicksPerMillisecond) % 100000);
+                _seededThisScene = true;
+                AgingBarrel[] found = UnityEngine.Object.FindObjectsOfType<AgingBarrel>();
+                for (int i = 0; i < found.Length; i++)
+                {
+                    if (found[i] != null) _barrels.Add(found[i]);
+                }
             }
 
-            RectTransform rect = component.GetComponent<RectTransform>();
-            if (rect != null) rect.SetAsLastSibling();
+            output.Clear();
+            _deadScratch.Clear();
+            foreach (AgingBarrel b in _barrels)
+            {
+                if (b == null) _deadScratch.Add(b);
+                else output.Add(b);
+            }
+            for (int i = 0; i < _deadScratch.Count; i++) _barrels.Remove(_deadScratch[i]);
         }
-    }
 
-    public class WindowPointerFocus : MonoBehaviour, IPointerDownHandler
-    {
-        public void OnPointerDown(PointerEventData data)
+        private static void PruneDead()
         {
-            WindowLayerUtil.BringToFront(this);
+            _deadScratch.Clear();
+            foreach (AgingBarrel b in _barrels)
+            {
+                if (b == null) _deadScratch.Add(b);
+            }
+            for (int i = 0; i < _deadScratch.Count; i++) _barrels.Remove(_deadScratch[i]);
         }
     }
 
-    /// <summary>Handles window dragging via header.</summary>
-    public class WindowDestroyer : MonoBehaviour, IDragHandler, IPointerDownHandler
+    [HarmonyPatch(typeof(AgingBarrel))]
+    internal static class AgingBarrelLifecyclePatches
     {
-        public RectTransform TargetMover;
-        public void OnPointerDown(PointerEventData data) {
-            WindowLayerUtil.BringToFront(this);
+        [HarmonyPatch("OnEnable")]
+        [HarmonyPostfix]
+        public static void OnEnable_Postfix(AgingBarrel __instance)
+        {
+            BarrelRegistry.Register(__instance);
         }
-        public void OnDrag(PointerEventData data) {
-            WindowLayerUtil.BringToFront(this);
-            if (TargetMover) TargetMover.anchoredPosition += data.delta;
+
+        [HarmonyPatch("OnDisable")]
+        [HarmonyPostfix]
+        public static void OnDisable_Postfix(AgingBarrel __instance)
+        {
+            BarrelRegistry.Unregister(__instance);
         }
     }
 
-    /// <summary>Handles window resizing via bottom-right corner grip.</summary>
-    public class ResizeHandler : MonoBehaviour, IDragHandler, IPointerDownHandler
+    // Resolves FoodInstance's obfuscated aging-level member once and compiles it into a delegate
+    // for zero-boxing hot-path reads. Checks the 0.7.7.6 name (FGAHADLHIDO) first, then falls back
+    // to structural IL detection (the int property whose setter clamps at 4, distinguishing it from
+    // quality which clamps at 5) so future obfuscation passes keep working automatically.
+    internal static class AgingLevelAccessor
     {
-        public RectTransform PanelRect;
-        public Vector2 MinSize = new Vector2(200, 150);
-        public Vector2 MaxSize = new Vector2(800, 800);
+        private const string KnownAgingMember = "FGAHADLHIDO";
 
-        public void OnPointerDown(PointerEventData data) {
-            WindowLayerUtil.BringToFront(this);
+        private static bool _resolved;
+        private static Func<FoodInstance, int> _getterDelegate;
+        private static PropertyInfo _prop;
+        private static FieldInfo _field;
+
+        public static int GetAgingLevel(FoodInstance food)
+        {
+            if (food == null) return -1;
+            if (!_resolved) Resolve();
+
+            if (_getterDelegate != null)
+            {
+                try { return _getterDelegate(food); } catch { }
+            }
+            if (_prop != null)
+            {
+                try { return (int)_prop.GetValue(food, null); } catch { }
+            }
+            if (_field != null)
+            {
+                try { return (int)_field.GetValue(food); } catch { }
+            }
+            return -1;
         }
 
-        public void OnDrag(PointerEventData data) {
-            WindowLayerUtil.BringToFront(this);
-            if (PanelRect == null) return;
-            Vector2 size = PanelRect.sizeDelta;
-            size.x += data.delta.x;
-            size.y -= data.delta.y;
-            size.x = Mathf.Clamp(size.x, MinSize.x, MaxSize.x);
-            size.y = Mathf.Clamp(size.y, MinSize.y, MaxSize.y);
-            PanelRect.sizeDelta = size;
+        private static void Resolve()
+        {
+            _resolved = true;
+            Type t = typeof(FoodInstance);
+            BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly;
+
+            // 1. Direct known name (0.7.7.6: FGAHADLHIDO).
+            PropertyInfo knownProp = t.GetProperty(KnownAgingMember, flags);
+            if (knownProp != null && knownProp.PropertyType == typeof(int) && knownProp.GetGetMethod(true) != null)
+            {
+                BindProperty(knownProp);
+                return;
+            }
+            FieldInfo knownField = t.GetField(KnownAgingMember, flags);
+            if (knownField != null && knownField.FieldType == typeof(int))
+            {
+                _field = knownField;
+                return;
+            }
+
+            // 2. Obfuscation-resilient fallback: AgingLevel's setter clamps value > 4 (ldc.i4.4 = 0x1A)
+            //    without loading 5 (ldc.i4.5 = 0x1B, which belongs to quality 0..5).
+            PropertyInfo[] props = t.GetProperties(flags);
+            for (int i = 0; i < props.Length; i++)
+            {
+                PropertyInfo p = props[i];
+                if (p.PropertyType != typeof(int) || p.GetIndexParameters().Length != 0) continue;
+                MethodInfo getter = p.GetGetMethod(true);
+                MethodInfo setter = p.GetSetMethod(true);
+                if (getter == null || setter == null) continue;
+
+                if (SetterClampsAtFourOnly(setter))
+                {
+                    BindProperty(p);
+                    ModLog.WriteLine(TRBarrelsPlugin.LogPath, "Resolved aging-level property dynamically: " + p.Name);
+                    return;
+                }
+            }
+        }
+
+        private static void BindProperty(PropertyInfo prop)
+        {
+            _prop = prop;
+            try
+            {
+                MethodInfo getter = prop.GetGetMethod(true);
+                if (getter != null)
+                {
+                    _getterDelegate = (Func<FoodInstance, int>)Delegate.CreateDelegate(typeof(Func<FoodInstance, int>), getter);
+                }
+            }
+            catch { }
+        }
+
+        private static bool SetterClampsAtFourOnly(MethodInfo setter)
+        {
+            try
+            {
+                MethodBody body = setter.GetMethodBody();
+                if (body == null) return false;
+                byte[] il = body.GetILAsByteArray();
+                if (il == null || il.Length == 0 || il.Length > 48) return false;
+
+                bool hasFour = false;
+                bool hasFive = false;
+                for (int i = 0; i < il.Length; i++)
+                {
+                    byte op = il[i];
+                    if (op == 0x1A) hasFour = true;      // ldc.i4.4
+                    else if (op == 0x1B) hasFive = true; // ldc.i4.5
+                }
+                return hasFour && !hasFive;
+            }
+            catch
+            {
+                return false;
+            }
         }
     }
 
     public class BarrelManager : MonoBehaviour
     {
+        public Text SummaryText;
         public Text TextName;
         public Text TextStage;
         public Text TextTime;
         public RectTransform ContentRect;
-        
-        private float _scanInterval = 5f;
-        private float _listUpdateInterval = 2f;
-        private float _nextScanTime = 0f;
+
+        private const float ListUpdateInterval = 2f;
         private float _nextUpdateTime = 0f;
-        private List<Component> cachedBarrels = new List<Component>();
-        private Type _agingBarrelType;
-        
-        // Memory Optimization
-        private System.Text.StringBuilder _sbName = new System.Text.StringBuilder();
-        private System.Text.StringBuilder _sbStage = new System.Text.StringBuilder();
-        private System.Text.StringBuilder _sbTime = new System.Text.StringBuilder();
+
+        private readonly List<AgingBarrel> _activeBarrels = new List<AgingBarrel>(32);
+        private readonly List<BarrelEntry> _entryPool = new List<BarrelEntry>(64);
         private readonly List<BarrelEntry> _entries = new List<BarrelEntry>(64);
-        private readonly Dictionary<Type, FieldInfo> _inputSlotFields = new Dictionary<Type, FieldInfo>();
-        private readonly Dictionary<Type, FieldInfo> _timerFields = new Dictionary<Type, FieldInfo>();
-        private readonly Dictionary<Type, PropertyInfo> _stackProperties = new Dictionary<Type, PropertyInfo>();
-        private readonly Dictionary<Type, FieldInfo> _itemInstanceFields = new Dictionary<Type, FieldInfo>();
-        private readonly Dictionary<Type, FieldInfo> _totalMinuteFields = new Dictionary<Type, FieldInfo>();
-        private readonly Dictionary<Type, FieldInfo> _startMinuteFields = new Dictionary<Type, FieldInfo>();
-        private readonly Dictionary<Type, FieldInfo> _agingLevelFields = new Dictionary<Type, FieldInfo>();
-        private readonly Dictionary<Type, PropertyInfo> _agingLevelProps = new Dictionary<Type, PropertyInfo>();
+
+        private readonly StringBuilder _sbSummary = new StringBuilder(96);
+        private readonly StringBuilder _sbName = new StringBuilder(1024);
+        private readonly StringBuilder _sbStage = new StringBuilder(512);
+        private readonly StringBuilder _sbTime = new StringBuilder(512);
+        private string _lastSummary;
+        private string _lastName;
+        private string _lastStage;
+        private string _lastTime;
+
+        private readonly Dictionary<Item, string> _itemNameCache = new Dictionary<Item, string>(64);
+
+        private static readonly FieldInfo ItemInstanceItemField =
+            typeof(ItemInstance).GetField("item", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+        private static readonly FieldInfo ItemIdField =
+            typeof(Item).GetField("id", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+
+        private static bool _worldMinuteResolved;
+        private static Func<ulong> _getWorldMinute;
+        private static PropertyInfo _worldMinuteProp;
+        private static FieldInfo _worldMinuteField;
+
+        private class BarrelEntry
+        {
+            public string DisplayName;
+            public int Qty;
+            public string Stage;
+            public string Time;
+            public double ProgressVal;
+            public int StageVal;
+        }
+
+        public void OnSceneChanged()
+        {
+            _itemNameCache.Clear();
+            _nextUpdateTime = 0f;
+        }
+
+        public void TriggerImmediateRefresh()
+        {
+            _nextUpdateTime = 0f;
+        }
 
         void Update()
         {
-            try {
-                if (!TRBarrelsPlugin.UI_OBJ || !TRBarrelsPlugin.UI_OBJ.activeInHierarchy) return;
-
-                if (Time.unscaledTime >= _nextScanTime)
-                {
-                    _nextScanTime = Time.unscaledTime + _scanInterval;
-                    ScanBarrels();
-                }
-
-                if (Time.unscaledTime >= _nextUpdateTime)
-                {
-                    _nextUpdateTime = Time.unscaledTime + _listUpdateInterval;
-                    if (cachedBarrels.Count > 0) UpdateList();
-                }
-            } catch {}
+            if (TRBarrelsPlugin.UI_OBJ == null || !TRBarrelsPlugin.UI_OBJ.activeInHierarchy) return;
+            if (Time.unscaledTime < _nextUpdateTime) return;
+            _nextUpdateTime = Time.unscaledTime + ListUpdateInterval;
+            UpdateList();
         }
 
-        void ScanBarrels()
+        private static ulong GetCurrentWorldMinute()
         {
-            try {
-                if (_agingBarrelType == null)
+            if (!_worldMinuteResolved)
+            {
+                _worldMinuteResolved = true;
+                _worldMinuteProp = FastReflection.FindStaticPropertyOfType(typeof(WorldTime), typeof(ulong));
+                if (_worldMinuteProp != null)
                 {
-                    _agingBarrelType = Type.GetType("AgingBarrel, Assembly-CSharp");
+                    try
+                    {
+                        MethodInfo getter = _worldMinuteProp.GetGetMethod(true);
+                        if (getter != null)
+                        {
+                            _getWorldMinute = (Func<ulong>)Delegate.CreateDelegate(typeof(Func<ulong>), getter);
+                        }
+                    }
+                    catch { }
                 }
-
-                cachedBarrels.Clear();
-                if (_agingBarrelType == null) return;
-
-                UnityEngine.Object[] all = FindObjectsOfType(_agingBarrelType);
-                foreach(var m in all) {
-                    Component component = m as Component;
-                    if (component != null) cachedBarrels.Add(component);
+                if (_getWorldMinute == null)
+                {
+                    _worldMinuteField = FastReflection.FindStaticFieldOfType(typeof(WorldTime), typeof(ulong));
                 }
-            } catch {}
+            }
+
+            if (_getWorldMinute != null)
+            {
+                try { return _getWorldMinute(); } catch { }
+            }
+            if (_worldMinuteProp != null)
+            {
+                try { return (ulong)_worldMinuteProp.GetValue(null, null); } catch { }
+            }
+            if (_worldMinuteField != null)
+            {
+                try { return (ulong)_worldMinuteField.GetValue(null); } catch { }
+            }
+            return 0UL;
         }
-        
-        class BarrelEntry {
-             public string Name;
-             public string Stage;
-             public string Time;
-             public bool IsEmpty;
-             public double ProgressVal;
-             public int StageVal; 
+
+        private BarrelEntry AcquireEntry(int poolIndex)
+        {
+            if (poolIndex < _entryPool.Count) return _entryPool[poolIndex];
+            BarrelEntry e = new BarrelEntry();
+            _entryPool.Add(e);
+            return e;
+        }
+
+        private static int CompareEntries(BarrelEntry a, BarrelEntry b)
+        {
+            int r = b.StageVal.CompareTo(a.StageVal);
+            if (r != 0) return r;
+            r = b.ProgressVal.CompareTo(a.ProgressVal);
+            if (r != 0) return r;
+            return string.Compare(a.DisplayName, b.DisplayName, StringComparison.Ordinal);
         }
 
         void UpdateList()
         {
-            if (!TextName) return;
-            try {
+            if (TextName == null) return;
+            try
+            {
+                BarrelRegistry.EnsureSeeded(_activeBarrels);
                 _entries.Clear();
 
-                foreach (var b in cachedBarrels)
+                // Read current game minute ONCE per refresh (previously re-reflected per slot!).
+                ulong currentMinute = GetCurrentWorldMinute();
+
+                int poolIdx = 0;
+                int readyCount = 0;
+                int agingCount = 0;
+                int emptyCount = 0;
+
+                for (int bIdx = 0; bIdx < _activeBarrels.Count; bIdx++)
                 {
-                    if (b == null) continue;
-                    if (!b.gameObject.activeInHierarchy) continue;
-                    Behaviour behaviour = b as Behaviour;
-                    if (behaviour != null && !behaviour.enabled) continue;
+                    AgingBarrel barrel = _activeBarrels[bIdx];
+                    if (barrel == null || !barrel.gameObject.activeInHierarchy || !barrel.enabled) continue;
 
-                    Renderer r = b.GetComponent<Renderer>();
-                    if (r != null && !r.enabled) continue;
-
-                    Type bType = b.GetType();
-                    
-                    FieldInfo slotsF = GetCachedField(_inputSlotFields, bType, "inputSlot");
-                    if (slotsF == null) continue;
-                    Array slots = (Array)slotsF.GetValue(b);
-                    if (slots == null) continue;
+                    Slot[] slots = barrel.inputSlot;
+                    if (slots == null || slots.Length == 0) continue;
+                    Timer[] timers = barrel.timer;
 
                     for (int i = 0; i < slots.Length; i++)
                     {
-                        BarrelEntry e = new BarrelEntry();
-                        e.Name = "Unknown";
-                        e.Stage = "---";
-                        e.Time = "---";
-                        e.IsEmpty = true;
-                        e.ProgressVal = -1;
-                        e.StageVal = -1;
+                        BarrelEntry e = AcquireEntry(poolIdx++);
+                        Slot slot = slots[i];
+                        if (slot == null || slot.Stack <= 0 || slot.itemInstance == null)
+                        {
+                            e.DisplayName = null;
+                            e.Qty = 0;
+                            e.Stage = "<color=#888888>---</color>";
+                            e.Time = "<color=#888888>---</color>";
+                            e.ProgressVal = -1;
+                            e.StageVal = -1;
+                            emptyCount++;
+                            _entries.Add(e);
+                            continue;
+                        }
 
-                        try {
-                            object slot = slots.GetValue(i);
-                            if (slot == null) { _entries.Add(e); continue; }
-                            
-                            int qty = 0;
-                            try {
-                                PropertyInfo stackP = GetCachedProperty(_stackProperties, slot.GetType(), "Stack");
-                                if (stackP != null) qty = (int)stackP.GetValue(slot, null);
-                            } catch {}
+                        e.Qty = slot.Stack;
+                        e.DisplayName = GetCachedItemName(slot.itemInstance);
 
-                            if (qty <= 0) {
-                                e.Name = "<color=#888888>Empty</color>";
-                                e.Stage = "<color=#888888>---</color>";
-                                e.Time = "<color=#888888>---</color>";
-                                e.IsEmpty = true;
-                                _entries.Add(e);
-                                continue;
+                        FoodInstance foodInst = slot.itemInstance as FoodInstance;
+                        int agingLevel = foodInst != null ? AgingLevelAccessor.GetAgingLevel(foodInst) : -1;
+
+                        double timerProgress = 0.0;
+                        bool haveTimer = false;
+                        if (timers != null && i < timers.Length && timers[i] != null)
+                        {
+                            Timer t = timers[i];
+                            if (t.totalMinToFinish > 0UL && t.dateStartedMin > 0UL && currentMinute >= t.dateStartedMin)
+                            {
+                                timerProgress = ((double)(currentMinute - t.dateStartedMin) / (double)t.totalMinToFinish) * 100.0;
+                                if (timerProgress < 0.0) timerProgress = 0.0;
+                                else if (timerProgress > 100.0) timerProgress = 100.0;
+                                haveTimer = true;
                             }
-                            
-                            e.IsEmpty = false;
-                            
-                            FieldInfo itemInstF = GetCachedField(_itemInstanceFields, slot.GetType(), "itemInstance");
-                            object itemInst = (itemInstF != null) ? itemInstF.GetValue(slot) : null;
-                            if (itemInst == null) { _entries.Add(e); continue; }
+                        }
 
-                            // Name
-                            string displayName = GetItemName(itemInst);
-                            
-                            if (displayName.Contains("-")) {
-                                string[] parts = displayName.Split('-');
-                                if (parts.Length > 1) displayName = parts[1].Trim();
-                            }
-                            displayName = displayName.Replace("(Food)", "").Replace("(Clone)", "").Trim();
-                            e.Name = string.Format("{0} <size=11>(x{1})</size>", displayName, qty);
+                        e.StageVal = agingLevel;
+                        if (agingLevel >= 4)
+                        {
+                            e.Stage = "<color=#FF4500>Grand R.</color>";
+                            e.Time = "<color=green>100.0%</color>";
+                            e.ProgressVal = 101.0;
+                            readyCount++;
+                        }
+                        else
+                        {
+                            if (agingLevel == 3) e.Stage = "<color=#cc88ff>Reserve</color>";
+                            else if (agingLevel == 2) e.Stage = "<color=#66ff66>Young</color>";
+                            else if (agingLevel == 1) e.Stage = "<color=#88ccff>Aging</color>";
+                            else e.Stage = "Unaged";
 
-                            // Authoritative aging stage: the food's own aging-level member, the same
-                            // value the game uses to append the suffix to its display name. Values are
-                            // 0=Unaged, 2=Young, 3=Reserve, 4=Grand Reserve (1 is unlabeled by the game).
-                            // Reading this directly fixes finished barrels, whose dateStartedMin is 0
-                            // so the old timer-progress math reported them as Unaged. The game has
-                            // alternated between exposing this as a property and a plain field, so try both.
-                            int agingLevel = -1;
-                            try {
-                                PropertyInfo ageP = GetCachedProperty(_agingLevelProps, itemInst.GetType(), "JBLCDOEDODA");
-                                if (ageP != null) agingLevel = (int)ageP.GetValue(itemInst, null);
-                                if (agingLevel < 0) {
-                                    FieldInfo ageF = GetCachedField(_agingLevelFields, itemInst.GetType(), "JBLCDOEDODA");
-                                    if (ageF != null) agingLevel = (int)ageF.GetValue(itemInst);
-                                }
-                            } catch {}
-
-                            // Fine-grained percentage is secondary: only meaningful while a barrel is
-                            // actively aging (dateStartedMin > 0). Once finished the timer reads 0.
-                            double timerProgress = 0;
-                            bool haveTimer = false;
-                            try {
-                                FieldInfo timerF = GetCachedField(_timerFields, bType, "timer");
-                                if (timerF != null) {
-                                    Array timers = (Array)timerF.GetValue(b);
-                                    if (timers != null && timers.Length > i) {
-                                        object t = timers.GetValue(i);
-                                        if (t != null) {
-                                            Type timerType = t.GetType();
-                                            FieldInfo totalF = GetCachedField(_totalMinuteFields, timerType, "totalMinToFinish");
-                                            FieldInfo startF = GetCachedField(_startMinuteFields, timerType, "dateStartedMin");
-                                            if (totalF != null && startF != null) {
-                                                ulong total = (ulong)totalF.GetValue(t);
-                                                ulong start = (ulong)startF.GetValue(t);
-                                                ulong current = BarrelReflection.GetStaticValueByType<ulong>(Type.GetType("WorldTime, Assembly-CSharp"));
-                                                if (total > 0 && start > 0 && current >= start) {
-                                                    timerProgress = ((double)(current - start) / (double)total) * 100.0;
-                                                    if (timerProgress < 0) timerProgress = 0;
-                                                    if (timerProgress > 100) timerProgress = 100;
-                                                    haveTimer = true;
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            } catch {}
-
-                            e.StageVal = agingLevel;
-                            string stageStr;
-                            if (agingLevel == 4) stageStr = "<color=#FF4500>Grand R.</color>";
-                            else if (agingLevel == 3) stageStr = "<color=purple>Reserve</color>";
-                            else if (agingLevel == 2) stageStr = "<color=green>Young</color>";
-                            else if (agingLevel == 1) stageStr = "<color=#88ccff>Aging</color>";
-                            else stageStr = "Unaged";
-                            e.Stage = stageStr;
-
-                            // Progress display: finished = 100%, aging = live timer %, otherwise a
-                            // coarse bucket from the stage so the column is never blank.
                             double progress;
-                            if (agingLevel >= 4) progress = 100;
-                            else if (haveTimer) progress = timerProgress;
-                            else if (agingLevel == 3) progress = 75;
-                            else if (agingLevel == 2) progress = 40;
-                            else progress = 0;
+                            if (haveTimer) progress = timerProgress;
+                            else if (agingLevel == 3) progress = 75.0;
+                            else if (agingLevel == 2) progress = 40.0;
+                            else progress = 0.0;
 
-                            if (agingLevel >= 4) {
-                                e.Time = "<color=green>100.0%</color>";
-                                e.ProgressVal = 101;
-                            } else if (progress > 0) {
+                            if (progress > 0.0)
+                            {
                                 e.ProgressVal = progress;
                                 e.Time = progress.ToString("F1") + "%";
-                            } else {
-                                e.Time = "---";
-                                e.ProgressVal = 0;
+                                agingCount++;
                             }
-                            _entries.Add(e);
+                            else
+                            {
+                                e.ProgressVal = 0.0;
+                                e.Time = "---";
+                                agingCount++;
+                            }
                         }
-                        catch {}
+
+                        _entries.Add(e);
                     }
                 }
-                
-                // Sort by Stage (Grand -> Empty). Then Progress.
-                _entries.Sort((a,b) => {
-                    int r = b.StageVal.CompareTo(a.StageVal);
-                    if (r != 0) return r;
-                    r = b.ProgressVal.CompareTo(a.ProgressVal);
-                    if (r != 0) return r;
-                    return a.Name.CompareTo(b.Name);
-                });
-                
-                _sbName.Clear();
-                _sbStage.Clear();
-                _sbTime.Clear();
 
-                _sbName.AppendLine("<size=13><b>Product</b></size>");
-                _sbStage.AppendLine("<size=13><b>Stage</b></size>");
-                _sbTime.AppendLine("<size=13><b>Progress</b></size>");
+                _entries.Sort(CompareEntries);
 
-                foreach(var e in _entries) { 
-                    _sbName.Append(e.Name).Append("\n");
-                    _sbStage.Append(e.Stage).Append("\n");
-                    _sbTime.Append(e.Time).Append("\n");
-                }
-                
-                TextName.text = _sbName.ToString();
-                TextStage.text = _sbStage.ToString();
-                TextTime.text = _sbTime.ToString();
-
-                if (ContentRect) {
-                    float h = _entries.Count * 18.0f; // Approx height
-                    if (h < 300) h = 300;
-                    ContentRect.sizeDelta = new Vector2(0, h);
+                // Summary bar
+                if (SummaryText != null)
+                {
+                    _sbSummary.Length = 0;
+                    _sbSummary.Append("<color=#FF6633>Grand R: ").Append(readyCount)
+                              .Append("</color>  |  <color=#88ccff>Aging: ").Append(agingCount)
+                              .Append("</color>  |  <color=#888888>Empty: ").Append(emptyCount).Append("</color>");
+                    UITextUtil.SetTextIfChanged(SummaryText, _sbSummary, ref _lastSummary);
                 }
 
-            } catch (Exception ex) {
-                TextName.text = "UI Err: " + ex.Message;
+                _sbName.Length = 0;
+                _sbStage.Length = 0;
+                _sbTime.Length = 0;
+
+                _sbName.Append("<size=13><b>Product</b></size>\n");
+                _sbStage.Append("<size=13><b>Stage</b></size>\n");
+                _sbTime.Append("<size=13><b>Progress</b></size>\n");
+
+                if (_entries.Count == 0)
+                {
+                    _sbName.Append("<color=#888888>No aging barrels found</color>\n");
+                    _sbStage.Append('\n');
+                    _sbTime.Append('\n');
+                }
+                else
+                {
+                    for (int i = 0; i < _entries.Count; i++)
+                    {
+                        BarrelEntry e = _entries[i];
+                        if (e.DisplayName == null)
+                        {
+                            _sbName.Append("<color=#888888>Empty</color>\n");
+                        }
+                        else
+                        {
+                            int maxChars = 17;
+                            if (e.DisplayName.Length > maxChars)
+                            {
+                                _sbName.Append(e.DisplayName, 0, maxChars - 1).Append('.');
+                            }
+                            else
+                            {
+                                _sbName.Append(e.DisplayName);
+                            }
+                            _sbName.Append(" <size=11>(x").Append(e.Qty).Append(")</size>\n");
+                        }
+                        _sbStage.Append(e.Stage).Append('\n');
+                        _sbTime.Append(e.Time).Append('\n');
+                    }
+                }
+
+                bool changed = UITextUtil.SetTextIfChanged(TextName, _sbName, ref _lastName);
+                changed |= UITextUtil.SetTextIfChanged(TextStage, _sbStage, ref _lastStage);
+                changed |= UITextUtil.SetTextIfChanged(TextTime, _sbTime, ref _lastTime);
+
+                if (changed && ContentRect != null)
+                {
+                    float h = Mathf.Max(300f, (_entries.Count + 2) * 18f);
+                    if (TextName.preferredHeight + 16f > h) h = TextName.preferredHeight + 16f;
+                    ContentRect.sizeDelta = new Vector2(0f, h);
+                }
+            }
+            catch (Exception ex)
+            {
+                UITextUtil.SetTextIfChanged(TextName, "UI Err: " + ex.Message);
             }
         }
 
-        private FieldInfo GetCachedField(Dictionary<Type, FieldInfo> cache, Type type, string name)
-        {
-            FieldInfo field;
-            if (cache.TryGetValue(type, out field)) return field;
-            field = type.GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-            cache[type] = field;
-            return field;
-        }
-
-        private PropertyInfo GetCachedProperty(Dictionary<Type, PropertyInfo> cache, Type type, string name)
-        {
-            PropertyInfo prop;
-            if (cache.TryGetValue(type, out prop)) return prop;
-            prop = type.GetProperty(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-            cache[type] = prop;
-            return prop;
-        }
-
-        private string GetItemName(object itemInstance)
+        private string GetCachedItemName(ItemInstance itemInstance)
         {
             if (itemInstance == null) return "Unknown";
-            try {
-                // Get 'item' field from ItemInstance (Base class)
-                Type t = itemInstance.GetType();
-                FieldInfo fItem = null;
-                while (t != null && fItem == null) {
-                    fItem = t.GetField("item", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                    t = t.BaseType;
-                }
+            Item itemObj = null;
+            if (ItemInstanceItemField != null)
+            {
+                try { itemObj = ItemInstanceItemField.GetValue(itemInstance) as Item; } catch { }
+            }
 
-                if (fItem != null) {
-                    object itemObj = fItem.GetValue(itemInstance);
-                    if (itemObj != null) {
-                        
-                        // 1. Try Native Localization (nameId -> LocalisationSystem)
-                        try {
-                            FieldInfo fNameId = itemObj.GetType().GetField("nameId", BindingFlags.Public | BindingFlags.Instance);
-                            if (fNameId != null) {
-                                string locKey = (string)fNameId.GetValue(itemObj);
-                                if (!string.IsNullOrEmpty(locKey)) {
-                                    string locName = LocalisationSystem.Get(locKey);
-                                    if (!string.IsNullOrEmpty(locName)) return locName;
-                                }
-                            }
-                            
-                            // 1b. Try ID-based keys (Items/item_name_{id})
-                            FieldInfo fId = itemObj.GetType().GetField("id", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                            if (fId != null) {
-                                int idVal = (int)fId.GetValue(itemObj);
-                                string idKey = "Items/item_name_" + idVal;
-                                string idName = LocalisationSystem.Get(idKey);
-                                if (!string.IsNullOrEmpty(idName)) return idName;
-                            }
-                        } catch {}
+            if (itemObj != null)
+            {
+                string cached;
+                if (_itemNameCache.TryGetValue(itemObj, out cached)) return cached;
 
-                        // 2. Fallback: Asset Name (English/Internal)
-                        PropertyInfo pName = itemObj.GetType().GetProperty("name"); 
-                        if (pName != null) {
-                             string name = (string)pName.GetValue(itemObj, null);
-                             if (!string.IsNullOrEmpty(name)) return name;
-                        }
-                    }
-                }
-            } catch {}
+                string resolved = ResolveCleanName(itemObj);
+                _itemNameCache[itemObj] = resolved;
+                return resolved;
+            }
             return "Unknown";
         }
-    } // End Plugin
 
-    public class CollapseHandler : MonoBehaviour
-    {
-        public RectTransform PanelRect;
-        public GameObject ContentObj;
-        public float ExpandedHeight;
-        public float CollapsedHeight;
-        public bool IsCollapsed = false;
-        public Text Label;
-        
-        public void OnToggle()
+        private static string ResolveCleanName(Item itemObj)
         {
-            IsCollapsed = !IsCollapsed;
-            if (PanelRect) {
-                PanelRect.sizeDelta = new Vector2(PanelRect.sizeDelta.x, IsCollapsed ? CollapsedHeight : ExpandedHeight);
-            }
-            if (ContentObj) {
-                ContentObj.SetActive(!IsCollapsed);
-            }
-            if (Label != null) Label.text = IsCollapsed ? "+" : "-";
-        }
-    }
-
-    public static class BarrelReflection
-    {
-        private static readonly BindingFlags AnyStatic = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
-
-        public static T GetStaticValueByType<T>(Type ownerType)
-        {
-            foreach (PropertyInfo prop in ownerType.GetProperties(AnyStatic))
+            string name = null;
+            try
             {
-                if (prop.PropertyType == typeof(T) && prop.GetIndexParameters().Length == 0)
+                if (!string.IsNullOrEmpty(itemObj.nameId))
                 {
-                    try { return (T)prop.GetValue(null, null); } catch {}
+                    name = LocalisationSystem.Get(itemObj.nameId);
+                }
+                if (string.IsNullOrEmpty(name) && ItemIdField != null)
+                {
+                    int idVal = (int)ItemIdField.GetValue(itemObj);
+                    name = LocalisationSystem.Get("Items/item_name_" + idVal);
                 }
             }
+            catch { }
 
-            foreach (FieldInfo field in ownerType.GetFields(AnyStatic))
+            if (string.IsNullOrEmpty(name)) name = itemObj.name;
+            if (!string.IsNullOrEmpty(name))
             {
-                if (field.FieldType == typeof(T))
-                {
-                    try { return (T)field.GetValue(null); } catch {}
-                }
+                int dash = name.IndexOf('-');
+                if (dash >= 0 && dash + 1 < name.Length) name = name.Substring(dash + 1).Trim();
+                name = name.Replace("(Food)", "").Replace("(Clone)", "").Trim();
             }
-
-            return default(T);
-        }
-    }
-
-    public class LoadStatusUI : MonoBehaviour {
-        public string ModName = "";
-        private float alpha = 1f;
-        void OnGUI() {
-            if (alpha <= 0) { Destroy(this.gameObject); return; }
-            GUI.color = new Color(0.2f, 1f, 0.2f, alpha);
-            GUIStyle style = new GUIStyle(GUI.skin.label);
-            style.fontSize = 20; style.fontStyle = FontStyle.Bold;
-            
-            GUI.color = new Color(0, 0, 0, alpha);
-            GUI.Label(new Rect(21, 21, 400, 50), ModName + " Loaded!", style);
-            GUI.color = new Color(0.2f, 1f, 0.2f, alpha);
-            GUI.Label(new Rect(20, 20, 400, 50), ModName + " Loaded!", style);
-            
-            alpha -= Time.deltaTime / 5f;
+            return string.IsNullOrEmpty(name) ? "Unknown" : name;
         }
     }
 }

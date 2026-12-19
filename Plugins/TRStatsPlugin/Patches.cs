@@ -3,9 +3,9 @@ using System.Collections.Generic;
 using HarmonyLib;
 using UnityEngine;
 using BepInEx.Configuration;
-using System.IO;
 using System.Reflection;
 using System.Reflection.Emit;
+using TRShared;
 
 namespace TRStats
 {
@@ -60,9 +60,8 @@ namespace TRStats
         }
 
         // Every method on a fuel host that stores to its fuel field with the (int amount, bool sync)
-        // shape. The obfuscator emits renamed copies of SetFuel and the game calls several of them
-        // (the book stand's imbue session spends fuel through SetFuel and a clone), so patching
-        // SetFuel by name alone lets part of the spending through.
+        // shape. The obfuscator emits renamed copies of SetFuel and the game calls several of them,
+        // so patching SetFuel by name alone lets part of the spending through.
         public static IEnumerable<MethodBase> FindFuelWriters(Type hostType)
         {
             List<MethodBase> found = new List<MethodBase>();
@@ -74,13 +73,9 @@ namespace TRStats
                 if (parameters.Length != 2) continue;
                 if (parameters[0].ParameterType != typeof(int) || parameters[1].ParameterType != typeof(bool)) continue;
 
-                // Require a store, not just a read: the prefix rewrites the first int argument, so a
-                // method that only reads fuel would have an unrelated argument changed.
                 if (MethodStoresField(method, hostType.Name, "fuel")) found.Add(method);
             }
 
-            // PatchAll throws on a patch class with no targets, which also skips every patch class
-            // after it. SetFuel implements IFuelHost, so its name is stable enough to fall back on.
             if (found.Count == 0)
             {
                 MethodInfo setFuel = hostType.GetMethod("SetFuel", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
@@ -111,7 +106,7 @@ namespace TRStats
                 if (op == OpCodes.Stfld)
                 {
                     FieldInfo field = null;
-                    try { field = module.ResolveField(BitConverter.ToInt32(il, operandStart)); } catch {}
+                    try { field = module.ResolveField(BitConverter.ToInt32(il, operandStart)); } catch { }
                     if (field != null &&
                         field.DeclaringType != null &&
                         field.DeclaringType.Name == declaringTypeName &&
@@ -151,12 +146,14 @@ namespace TRStats
                     op.OperandType == OperandType.InlineTok)
                 {
                     MemberInfo member = null;
-                    try {
+                    try
+                    {
                         int token = BitConverter.ToInt32(il, operandStart);
                         member = op.OperandType == OperandType.InlineField
                             ? (MemberInfo)module.ResolveField(token)
                             : module.ResolveMember(token);
-                    } catch {}
+                    }
+                    catch { }
 
                     if (member != null &&
                         member.DeclaringType != null &&
@@ -207,13 +204,25 @@ namespace TRStats
     }
 
     /// <summary>
-    /// Harmony patches for modifying game stats and modifiers
+    /// Harmony patches for modifying game stats, cheats, and event-driven staff/customer hooks.
+    /// Hot-path patches read plain static fields synced from ConfigEntry values to eliminate
+    /// config-wrapper lookups and scene polling on every game frame.
     /// </summary>
     public static class Patches
     {
-        // Additional config entries for patches
         public static ConfigEntry<float> EmployeeWorkAvoidanceMultiplier;
         public static ConfigEntry<float> CustomerPatienceMultiplier;
+
+        // Cached hot-path values kept in sync with ConfigEntry values.
+        internal static bool InfiniteCoalActive;
+        internal static bool InfiniteMagicFuelActive;
+        internal static bool InfiniteWaterActive;
+        internal static int ExtraCustomerCapacityValue;
+        internal static float PriceModifierValue;
+        internal static float CustomerSpeedValue = 1.0f;
+        internal static float WorkAvoidanceValue = 1.0f;
+
+        private static CommonReferences _cachedCommonRefs;
 
         public static void InitializeConfig(ConfigFile config)
         {
@@ -226,16 +235,29 @@ namespace TRStats
                     new AcceptableValueRange<float>(0.5f, 5.0f)));
         }
 
-        private static float _nextWaterLogTime;
-        internal static void LogWater(string message)
+        public static void SyncCachedConfig()
         {
-            if (Time.unscaledTime < _nextWaterLogTime) return;
-            _nextWaterLogTime = Time.unscaledTime + 5f;
-            try { File.AppendAllText(Plugin.LogPath, "[Water] " + message + "\n"); } catch { }
+            InfiniteCoalActive = Plugin.InfiniteCoal != null && Plugin.InfiniteCoal.Value;
+            InfiniteMagicFuelActive = Plugin.InfiniteMagicFuel != null && Plugin.InfiniteMagicFuel.Value;
+            InfiniteWaterActive = Plugin.InfiniteWater != null && Plugin.InfiniteWater.Value;
+            ExtraCustomerCapacityValue = Plugin.ExtraCustomerCapacity != null ? Plugin.ExtraCustomerCapacity.Value : 0;
+            PriceModifierValue = Plugin.PriceModifier != null ? Plugin.PriceModifier.Value : 0f;
+            CustomerSpeedValue = Plugin.CustomerSpeedMultiplier != null ? Plugin.CustomerSpeedMultiplier.Value : 1.0f;
+            WorkAvoidanceValue = EmployeeWorkAvoidanceMultiplier != null ? EmployeeWorkAvoidanceMultiplier.Value : 1.0f;
         }
 
-        // One-time diagnostic: count how many methods each dynamic water-patch finder resolves,
-        // so the log shows whether the patches actually attached to anything after a game update.
+        public static void ClearSceneCaches()
+        {
+            _cachedCommonRefs = null;
+        }
+
+        internal static CommonReferences GetCommonReferences()
+        {
+            if (_cachedCommonRefs != null) return _cachedCommonRefs;
+            _cachedCommonRefs = FastReflection.GetStaticFieldSingleton<CommonReferences>();
+            return _cachedCommonRefs;
+        }
+
         public static void LogPatchDiagnostics()
         {
             try
@@ -244,17 +266,22 @@ namespace TRStats
                 foreach (MethodBase m in PatchTargetFinder.FindWellWaterMethods()) well++;
                 int crafter = 0;
                 foreach (MethodBase m in PatchTargetFinder.FindCrafterReturnBucketMethods()) crafter++;
-                File.AppendAllText(Plugin.LogPath, "[Water] Patch targets found: well=" + well + " crafter=" + crafter + "\n");
+                int crafterFuel = 0;
+                foreach (MethodBase m in PatchTargetFinder.FindFuelWriters(typeof(Crafter))) crafterFuel++;
+                int bookFuel = 0;
+                foreach (MethodBase m in PatchTargetFinder.FindFuelWriters(typeof(MagicBookStand))) bookFuel++;
+                ModLog.WriteLine(Plugin.LogPath,
+                    "[Diag] Patch targets: well=" + well
+                    + " crafterBucket=" + crafter
+                    + " crafterFuel=" + crafterFuel
+                    + " bookStandFuel=" + bookFuel);
             }
             catch (Exception ex)
             {
-                try { File.AppendAllText(Plugin.LogPath, "[Water] diag error: " + ex.Message + "\n"); } catch { }
+                ModLog.WriteErrorThrottled(Plugin.LogPath, "diag", "[Diag] error: " + ex.Message, 30f);
             }
         }
 
-        /// <summary>
-        /// Patch tavern reputation perks bonus calculation
-        /// </summary>
         [HarmonyPatch(typeof(TavernReputation))]
         public static class TavernReputationPatches
         {
@@ -262,17 +289,13 @@ namespace TRStats
             [HarmonyPostfix]
             public static void GetPerksBonus_Postfix(ref int __result)
             {
-                // Add our extra customer capacity to the perks bonus
-                if (Plugin.ExtraCustomerCapacity != null)
+                if (ExtraCustomerCapacityValue != 0)
                 {
-                    __result += Plugin.ExtraCustomerCapacity.Value;
+                    __result += ExtraCustomerCapacityValue;
                 }
             }
         }
 
-        /// <summary>
-        /// Patch money/price calculations
-        /// </summary>
         [HarmonyPatch(typeof(Money))]
         public static class MoneyPatches
         {
@@ -280,50 +303,104 @@ namespace TRStats
             [HarmonyPostfix]
             public static void GetPlusPricesSatisfaction_Postfix(ref float __result)
             {
-                // Add our price modifier to satisfaction-based price bonus
-                if (Plugin.PriceModifier != null)
+                if (PriceModifierValue != 0f)
                 {
-                    __result += Plugin.PriceModifier.Value;
+                    __result += PriceModifierValue;
                 }
             }
         }
 
         /// <summary>
-        /// Patch employee work avoidance behavior
+        /// Tracks live Employee instances and applies work avoidance multipliers both on spawn and
+        /// live when the slider is moved, preserving each employee's vanilla values for Reset.
         /// </summary>
         [HarmonyPatch(typeof(Employee))]
         public static class EmployeePatches
         {
-            // Patch employee initialization to modify work avoidance times
             [HarmonyPatch("Start")]
             [HarmonyPostfix]
             public static void Start_Postfix(Employee __instance)
             {
-                if (EmployeeWorkAvoidanceMultiplier != null)
-                {
-                    float mult = EmployeeWorkAvoidanceMultiplier.Value;
-                    __instance.avoidWorkMinTime *= mult;
-                    __instance.avoidWorkMaxTime *= mult;
-                    __instance.avoidWorkRateMin *= mult;
-                    __instance.avoidWorkRateMax *= mult;
-                }
+                if (__instance == null) return;
+                StatsManager.RegisterEmployee(__instance);
+            }
+
+            [HarmonyPatch("OnDestroy")]
+            [HarmonyPostfix]
+            public static void OnDestroy_Postfix(Employee __instance)
+            {
+                if (__instance == null) return;
+                StatsManager.UnregisterEmployee(__instance);
             }
         }
 
         /// <summary>
-        /// Patch Fireplace to prevent fuel consumption when infinite coal is enabled
+        /// Event-driven barworker tracking. Eliminates the periodic FindObjectsOfType&lt;Barworker&gt;
+        /// scene scan while ensuring newly hired barworkers pick up the active serve speed immediately.
         /// </summary>
+        [HarmonyPatch(typeof(Barworker))]
+        public static class BarworkerPatches
+        {
+            [HarmonyPatch("Start")]
+            [HarmonyPostfix]
+            public static void Start_Postfix(Barworker __instance)
+            {
+                if (__instance == null) return;
+                StatsManager.RegisterBarworker(__instance);
+            }
+
+            [HarmonyPatch("OnDestroy")]
+            [HarmonyPostfix]
+            public static void OnDestroy_Postfix(Barworker __instance)
+            {
+                if (__instance == null) return;
+                StatsManager.UnregisterBarworker(__instance);
+            }
+        }
+
+        /// <summary>
+        /// Event-driven customer eating speed hook. Scales currentFinishEatTime exactly once when a
+        /// customer begins eating instead of polling FindObjectsOfType&lt;Customer&gt; every second
+        /// (which also caused exponential compounding on remaining eat time).
+        /// </summary>
+        [HarmonyPatch(typeof(CustomerStateEatingAtTable))]
+        public static class CustomerEatingPatches
+        {
+            private static readonly FieldInfo StateCustomerField =
+                FastReflection.FindInstanceFieldOfType(typeof(CustomerStateBase), typeof(Customer));
+
+            [HarmonyPatch("EnterState")]
+            [HarmonyPostfix]
+            public static void EnterState_Postfix(CustomerStateEatingAtTable __instance)
+            {
+                float mult = CustomerSpeedValue;
+                if (mult >= 0.99f && mult <= 1.01f) return;
+                if (__instance == null || StateCustomerField == null) return;
+
+                try
+                {
+                    Customer customer = StateCustomerField.GetValue(__instance) as Customer;
+                    if (customer == null) return;
+                    float remaining = customer.currentFinishEatTime - Time.time;
+                    if (remaining > 0f)
+                    {
+                        customer.currentFinishEatTime = Time.time + Mathf.Max(0.5f, remaining * mult);
+                    }
+                }
+                catch { }
+            }
+        }
+
         [HarmonyPatch(typeof(Fireplace))]
         public static class FireplacePatches
         {
-            // Store the fuel value before Update runs
             private static float _savedFuel;
 
             [HarmonyPatch("Update")]
             [HarmonyPrefix]
             public static void Update_Prefix(Fireplace __instance)
             {
-                if (Plugin.InfiniteCoal != null && Plugin.InfiniteCoal.Value)
+                if (InfiniteCoalActive)
                 {
                     _savedFuel = __instance.currentFuel;
                 }
@@ -333,20 +410,13 @@ namespace TRStats
             [HarmonyPostfix]
             public static void Update_Postfix(Fireplace __instance)
             {
-                if (Plugin.InfiniteCoal != null && Plugin.InfiniteCoal.Value)
+                if (InfiniteCoalActive && __instance.currentFuel < _savedFuel)
                 {
-                    // Restore fuel to what it was before Update
-                    if (__instance.currentFuel < _savedFuel)
-                    {
-                        __instance.currentFuel = _savedFuel;
-                    }
+                    __instance.currentFuel = _savedFuel;
                 }
             }
         }
 
-        // The fuel field on each host, resolved once. Harmony's ___fuel injection would be shorter,
-        // but a renamed field would then throw inside PatchAll and take every other patch with it;
-        // a null FieldInfo here just leaves that one cheat inactive.
         internal static class FuelHosts
         {
             internal static readonly FieldInfo CrafterFuel =
@@ -354,22 +424,18 @@ namespace TRStats
             internal static readonly FieldInfo BookStandFuel =
                 typeof(MagicBookStand).GetField("fuel", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 
-            // Keep fuel from going down: a lower value means the game is spending it. Adding fuel
-            // raises the value and passes through untouched.
             internal static void BlockSpend(FieldInfo fuelField, object host, ref int newFuel)
             {
                 if (fuelField == null || host == null) return;
-                try {
+                try
+                {
                     int current = (int)fuelField.GetValue(host);
                     if (newFuel < current) newFuel = current;
-                } catch {}
+                }
+                catch { }
             }
         }
 
-        /// <summary>
-        /// Crafters keep their fuel while the matching cheat is on. Arcane crafters (Arcane Oven,
-        /// Arcane Distillery) burn magic fuel and follow Infinite Magic Fuel; the rest burn coal.
-        /// </summary>
         [HarmonyPatch(typeof(Crafter))]
         public static class CrafterPatches
         {
@@ -383,16 +449,12 @@ namespace TRStats
             public static void FuelWrite_Prefix(Crafter __instance, ref int __0)
             {
                 if (__instance == null) return;
-                ConfigEntry<bool> cheat = __instance.arcaneCrafter ? Plugin.InfiniteMagicFuel : Plugin.InfiniteCoal;
-                if (cheat == null || !cheat.Value) return;
+                bool active = __instance.arcaneCrafter ? InfiniteMagicFuelActive : InfiniteCoalActive;
+                if (!active) return;
                 FuelHosts.BlockSpend(FuelHosts.CrafterFuel, __instance, ref __0);
             }
         }
 
-        /// <summary>
-        /// The Arcane Book Stand spends magic fuel when imbuing spells. It keeps its fuel while
-        /// Infinite Magic Fuel is on.
-        /// </summary>
         [HarmonyPatch(typeof(MagicBookStand))]
         public static class MagicBookStandPatches
         {
@@ -405,14 +467,11 @@ namespace TRStats
             [HarmonyPrefix]
             public static void FuelWrite_Prefix(MagicBookStand __instance, ref int __0)
             {
-                if (Plugin.InfiniteMagicFuel == null || !Plugin.InfiniteMagicFuel.Value) return;
+                if (!InfiniteMagicFuelActive) return;
                 FuelHosts.BlockSpend(FuelHosts.BookStandFuel, __instance, ref __0);
             }
         }
 
-        /// <summary>
-        /// Patch Well to prevent water bucket consumption when infinite water is enabled
-        /// </summary>
         [HarmonyPatch(typeof(Well))]
         public static class WellPatches
         {
@@ -425,21 +484,15 @@ namespace TRStats
             [HarmonyPrefix]
             public static bool EmptyBuckets_Prefix(ref bool __result)
             {
-                if (Plugin.InfiniteWater != null && Plugin.InfiniteWater.Value)
+                if (InfiniteWaterActive)
                 {
-                    // Skip emptying buckets, just return true to indicate success
                     __result = true;
-                    LogWater("Well empty-bucket patch fired (infinite water).");
-                    return false; // Skip original method
+                    return false;
                 }
-                return true; // Run original method
+                return true;
             }
         }
 
-        /// <summary>
-        /// Patch Crafter to return water buckets instead of empty buckets when infinite water is enabled
-        /// AHGOCDAALHF is called when returning empty buckets to player after using water in crafting
-        /// </summary>
         [HarmonyPatch(typeof(Crafter))]
         public static class CrafterWaterPatches
         {
@@ -452,43 +505,29 @@ namespace TRStats
             [HarmonyPrefix]
             public static void ReturnBucket_Prefix(ref ItemAmount __1)
             {
-                if (Plugin.InfiniteWater != null && Plugin.InfiniteWater.Value)
+                if (!InfiniteWaterActive) return;
+
+                CommonReferences commonReferences = GetCommonReferences();
+                if (commonReferences != null &&
+                    commonReferences.bucketItem != null &&
+                    commonReferences.bucketOfWaterItem != null &&
+                    __1.item != null &&
+                    string.Equals(__1.item.nameId, commonReferences.bucketItem.nameId, StringComparison.Ordinal))
                 {
-                    // Check if the item being returned is an empty bucket
-                    CommonReferences commonReferences = TRStatsReflection.FindSingleton<CommonReferences>();
-                    if (commonReferences != null &&
-                        commonReferences.bucketItem != null &&
-                        commonReferences.bucketOfWaterItem != null)
-                    {
-                        // Compare items - if it's an empty bucket, swap it for water bucket
-                        if (__1.item != null &&
-                            string.Equals(__1.item.nameId, commonReferences.bucketItem.nameId))
-                        {
-                            __1.item = commonReferences.bucketOfWaterItem;
-                            LogWater("Crafter bucket->water swap fired (infinite water).");
-                        }
-                    }
+                    __1.item = commonReferences.bucketOfWaterItem;
                 }
             }
         }
 
-        /// <summary>
-        /// Patch AnimalFeeder.CanFillWithWater (used by pet/cat/dog water bowls and hen houses) so a
-        /// water bucket is not consumed when infinite water is enabled. The caller fills the feeder
-        /// when this returns true, so we just return true without running the original consume logic.
-        /// </summary>
         [HarmonyPatch(typeof(AnimalFeeder), "CanFillWithWater")]
         public static class AnimalFeederWaterPatches
         {
             [HarmonyPrefix]
             public static bool CanFillWithWater_Prefix(ref bool __result)
             {
-                if (Plugin.InfiniteWater != null && Plugin.InfiniteWater.Value)
+                if (InfiniteWaterActive)
                 {
-                    // Skip the original: it removes a water bucket and gives an empty one. With
-                    // infinite water, let the fill proceed and keep the bucket.
                     __result = true;
-                    LogWater("AnimalFeeder water fill: bucket kept (infinite water).");
                     return false;
                 }
                 return true;
@@ -496,14 +535,19 @@ namespace TRStats
         }
 
         /// <summary>
-        /// Work around a hard crash in the updated game while prewarming mine pieces during Gameplay scene load.
-        /// The pool can still create pieces lazily later; this only skips the up-front clone loop.
+        /// Optionally skips MinePiecePool up-front prewarming during Gameplay scene load and marks
+        /// the pool's prewarm flag initialized so MinePiecePool.Get allocates lazily without
+        /// triggering a synchronous prewarm stall later.
         /// </summary>
         [HarmonyPatch(typeof(MinePiecePool), "Awake")]
         public static class MinePiecePoolPatches
         {
-            private static readonly FieldInfo PoolDictionaryField = FindPoolDictionaryField();
-            private static readonly FieldInfo MinePieceIdField = FindMinePieceIdField();
+            private static readonly FieldInfo PoolDictionaryField =
+                FastReflection.FindInstanceFieldOfType(typeof(MinePiecePool), typeof(Dictionary<int, Queue<MinePiece>>));
+            private static readonly FieldInfo PrewarmStartedField =
+                FastReflection.FindInstanceFieldOfType(typeof(MinePiecePool), typeof(bool));
+            private static readonly FieldInfo MinePieceIdField =
+                typeof(MinePiece).GetField("_minePieceID", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
 
             [HarmonyPrefix]
             public static bool Awake_Prefix(MinePiecePool __instance)
@@ -514,13 +558,14 @@ namespace TRStats
                 try
                 {
                     MinePiecePool._instance = __instance;
+                    if (PrewarmStartedField != null) PrewarmStartedField.SetValue(__instance, true);
                     SeedPoolDictionary(__instance);
-                    File.AppendAllText(Plugin.LogPath, "[Compat] Skipped MinePiecePool prewarm during save load.\n");
+                    ModLog.WriteLine(Plugin.LogPath, "[Compat] Skipped MinePiecePool prewarm during save load.");
                     return false;
                 }
                 catch (Exception ex)
                 {
-                    try { File.AppendAllText(Plugin.LogPath, "[Compat] MinePiecePool prewarm skip failed: " + ex + "\n"); } catch { }
+                    ModLog.WriteErrorThrottled(Plugin.LogPath, "minepool", "[Compat] MinePiecePool skip failed: " + ex.Message, 30f);
                     return true;
                 }
             }
@@ -536,28 +581,13 @@ namespace TRStats
                     PoolDictionaryField.SetValue(pool, dictionary);
                 }
 
-                foreach (MinePiece piece in pool.poolPieces)
+                for (int i = 0; i < pool.poolPieces.Length; i++)
                 {
+                    MinePiece piece = pool.poolPieces[i];
                     if (piece == null) continue;
                     int key = GetMinePieceId(piece);
                     if (!dictionary.ContainsKey(key)) dictionary[key] = new Queue<MinePiece>();
                 }
-            }
-
-            private static FieldInfo FindPoolDictionaryField()
-            {
-                foreach (FieldInfo field in typeof(MinePiecePool).GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
-                {
-                    if (field.FieldType == typeof(Dictionary<int, Queue<MinePiece>>)) return field;
-                }
-
-                return null;
-            }
-
-            private static FieldInfo FindMinePieceIdField()
-            {
-                // _minePieceID is [SerializeField], so its name stays stable through obfuscation passes.
-                return typeof(MinePiece).GetField("_minePieceID", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
             }
 
             private static int GetMinePieceId(MinePiece piece)
