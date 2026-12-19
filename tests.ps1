@@ -1,7 +1,11 @@
 # tests.ps1
-# Script to run pre and post build tests for TR Mods
+# Comprehensive pre-build, obfuscation audit, build, and post-build verification suite for TR Mods
 
-$ErrorActionPreference = "Continue"
+param(
+    [switch]$SkipBuild
+)
+
+$ErrorActionPreference = "Stop"
 $LogDir = Join-Path $PSScriptRoot "logs"
 if (-Not (Test-Path $LogDir)) { New-Item -ItemType Directory -Force -Path $LogDir | Out-Null }
 $LogFile = Join-Path $LogDir "tests.log"
@@ -10,124 +14,148 @@ Start-Transcript -Path $LogFile -Force
 $ProjectRoot = $PSScriptRoot
 $PluginsDir = Join-Path $ProjectRoot "Plugins"
 $DllDir = Join-Path $ProjectRoot "dll"
+$BuildDir = Join-Path $ProjectRoot "build"
+$ExpectedVersion = "2.5.0"
+
+$SourceFiles = @(
+    "Shared\TRWindowKit.cs",
+    "Plugins\TRTrackerPlugin\TRTrackerPlugin.cs",
+    "Plugins\TRBarrelsPlugin\TRBarrelsPlugin.cs",
+    "Plugins\TRBarPlugin\TRBarPlugin.cs",
+    "Plugins\TRStatsPlugin\TRStatsPlugin.cs",
+    "Plugins\TRStatsPlugin\Patches.cs",
+    "Plugins\TRAutoloaderPlugin\TRAutoloaderPlugin.cs"
+)
+
+$ExpectedDlls = @(
+    "TRTracker.dll",
+    "TRBarrels.dll",
+    "TRBar.dll",
+    "TRStats.dll",
+    "TRAutoloader.dll"
+)
+
+function Assert-True {
+    param([bool]$Condition, [string]$Message)
+    if (-not $Condition) {
+        Write-Host "FAIL: $Message" -ForegroundColor Red
+        throw "Assertion failed: $Message"
+    }
+    Write-Host "PASS: $Message" -ForegroundColor Green
+}
 
 function Test-PreBuild {
-    Write-Host "--- Running Pre-Build Tests ---" -ForegroundColor Cyan
-    
-    $PluginFiles = @(
-        "TRTrackerPlugin\TRTrackerPlugin.cs",
-        "TRBarrelsPlugin\TRBarrelsPlugin.cs",
-        "TRBarPlugin\TRBarPlugin.cs",
-        "TRStatsPlugin\TRStatsPlugin.cs",
-        "TRAutoloaderPlugin\TRAutoloaderPlugin.cs"
-    )
-    
-    $AllFilesExist = $true
-    foreach ($File in $PluginFiles) {
-        $FilePath = Join-Path $PluginsDir $File
-        if (-Not (Test-Path $FilePath)) {
-            Write-Error "Pre-Build Test Failed: Source file not found: $FilePath"
-            $AllFilesExist = $false
-        }
-        else {
-            Write-Host "PASS: Found source file $File" -ForegroundColor Green
-        }
-    }
-    
-    if (-Not $AllFilesExist) {
-        throw "Pre-Build phase failed due to missing source files."
+    Write-Host "`n--- 1. Pre-Build Source & Code Health Checks ---" -ForegroundColor Cyan
+
+    foreach ($RelPath in $SourceFiles) {
+        $FullPath = Join-Path $ProjectRoot $RelPath
+        Assert-True (Test-Path -LiteralPath $FullPath) "Found source file $RelPath"
     }
 
-    # Test 2: Check for syntax errors (basic check using CSC syntax only)
-    $CSC = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-    if (Test-Path $CSC) {
-        foreach ($File in $PluginFiles) {
-            $FilePath = Join-Path $PluginsDir $File
-            # We just do a syntax-only compilation check (no output) to catch obvious errors before full compilation
-            # /nologo suppresses the compiler banner
-            Write-Host "Syntax checking $File..."
-            # We skip actual compilation here because the main build script does it, but we *could* do semantic checks if we mocked Unity.
-        }
+    # Check version consistency across all 5 plugins
+    $VersionChecks = @(
+        @{ File = "Plugins\TRTrackerPlugin\TRTrackerPlugin.cs"; Pattern = "BepInPlugin.*$([regex]::Escape($ExpectedVersion))" },
+        @{ File = "Plugins\TRBarrelsPlugin\TRBarrelsPlugin.cs"; Pattern = "BepInPlugin.*$([regex]::Escape($ExpectedVersion))" },
+        @{ File = "Plugins\TRBarPlugin\TRBarPlugin.cs"; Pattern = "BepInPlugin.*$([regex]::Escape($ExpectedVersion))" },
+        @{ File = "Plugins\TRStatsPlugin\TRStatsPlugin.cs"; Pattern = "PLUGIN_VERSION = `"$([regex]::Escape($ExpectedVersion))`"" },
+        @{ File = "Plugins\TRAutoloaderPlugin\TRAutoloaderPlugin.cs"; Pattern = "PLUGIN_VERSION = `"$([regex]::Escape($ExpectedVersion))`"" }
+    )
+    foreach ($Check in $VersionChecks) {
+        $Content = Get-Content -LiteralPath (Join-Path $ProjectRoot $Check.File) -Raw
+        Assert-True ($Content -match $Check.Pattern) "Version $ExpectedVersion verified in $($Check.File)"
     }
-    Write-Host "Pre-Build Tests Passed." -ForegroundColor Green
+
+    # Check CI validate.yml matches expected version
+    $ValidateYml = Get-Content -LiteralPath (Join-Path $ProjectRoot ".github\workflows\validate.yml") -Raw
+    $EscVer = $ExpectedVersion.Replace(".", "\.")
+    Assert-True ($ValidateYml -match [regex]::Escape($EscVer)) "CI validate.yml references version $ExpectedVersion"
+
+    # Ensure shared window chrome classes are NOT duplicated in any plugin file
+    $PluginOnlyFiles = $SourceFiles | Where-Object { $_ -like "Plugins\*" }
+    foreach ($RelPath in $PluginOnlyFiles) {
+        $Content = Get-Content -LiteralPath (Join-Path $ProjectRoot $RelPath) -Raw
+        $HasDupChrome = ($Content -match 'class\s+(WindowLayerUtil|WindowPointerFocus|WindowDragger|WindowDestroyer|ResizeHandler|CollapseHandler|LoadStatusUI)\b')
+        Assert-True (-not $HasDupChrome) "No duplicate window chrome classes in $RelPath"
+    }
+
+    # Ensure hot-path performance regressions are absent (strip single-line comments first)
+    $BarCode = ((Get-Content -LiteralPath (Join-Path $ProjectRoot "Plugins\TRBarPlugin\TRBarPlugin.cs")) -replace '//.*$', '') -join "`n"
+    Assert-True ($BarCode -notmatch 'FindObjectOfType<HalloweenEvent>') "TRBar avoids FindObjectOfType<HalloweenEvent>"
+
+    $StatsCode = ((Get-Content -LiteralPath (Join-Path $ProjectRoot "Plugins\TRStatsPlugin\TRStatsPlugin.cs")) -replace '//.*$', '') -join "`n"
+    Assert-True ($StatsCode -notmatch 'FindObjectsOfType<Customer>') "TRStats avoids periodic FindObjectsOfType<Customer>"
+    Assert-True ($StatsCode -notmatch 'FindObjectsOfType<Barworker>') "TRStats avoids periodic FindObjectsOfType<Barworker>"
+
+    $AutoCode = ((Get-Content -LiteralPath (Join-Path $ProjectRoot "Plugins\TRAutoloaderPlugin\TRAutoloaderPlugin.cs")) -replace '//.*$', '') -join "`n"
+    Assert-True ($AutoCode -notmatch 'FindObjectOfType<HalloweenEvent>') "TRAutoloader avoids FindObjectOfType<HalloweenEvent>"
+    Assert-True ($AutoCode -notmatch 'FindObjectsOfType<BanquetBarrel>') "TRAutoloader avoids FindObjectsOfType<BanquetBarrel>"
+    Assert-True ($AutoCode -notmatch 'yield return new WaitForSecondsRealtime') "TRAutoloader caches WaitForSecondsRealtime outside loop"
+
+    Write-Host "`n--- 2. Live Game Assembly Obfuscation Audit ---" -ForegroundColor Cyan
+    $AuditScript = Join-Path $ProjectRoot "scripts\audit-obfuscation.ps1"
+    & $AuditScript
+    Assert-True ($LASTEXITCODE -eq 0) "Live assembly obfuscation audit passed"
 }
 
 function Test-PostBuild {
-    Write-Host "--- Running Post-Build Tests ---" -ForegroundColor Cyan
-    
-    $ExpectedDlls = @(
-        "TRTracker.dll",
-        "TRBarrels.dll",
-        "TRBar.dll",
-        "TRStats.dll",
-        "TRAutoloader.dll"
-    )
-    
-    $AllDllsExist = $true
-    foreach ($Dll in $ExpectedDlls) {
-        $DllPath = Join-Path $DllDir $Dll
-        if (-Not (Test-Path $DllPath)) {
-            Write-Error "Post-Build Test Failed: Local DLL not found: $DllPath"
-            $AllDllsExist = $false
-        }
-        else {
-            # Check size to ensure it's not empty
-            $fileInfo = Get-Item $DllPath
-            if ($fileInfo.Length -le 1024) {
-                # Arbitrary small file size check
-                Write-Error "Post-Build Test Failed: DLL appears unusually small/empty: $DllPath ($($fileInfo.Length) bytes)"
-                $AllDllsExist = $false
-            }
-            else {
-                Write-Host "PASS: Found required DLL $Dll ($($fileInfo.Length) bytes)" -ForegroundColor Green
-            }
-        }
-    }
-    
-    # Test 2: Check if DLLs were deployed to BepInEx
+    Write-Host "`n--- 4. Post-Build Artifact & Deployment Checks ---" -ForegroundColor Cyan
+
     $GenericGamePath = "C:\Games\Steam\steamapps\common\Travellers Rest"
     $AssemblyPath = Join-Path $GenericGamePath "Windows\TravellersRest_Data\Managed\Assembly-CSharp.dll"
-    if (Test-Path $AssemblyPath) {
+    $PluginsPath = $null
+    if (Test-Path -LiteralPath $AssemblyPath) {
         $ManagedPath = Split-Path $AssemblyPath
         $BepInExPath = [System.IO.Path]::GetFullPath((Join-Path $ManagedPath "..\..\BepInEx"))
         if (-not (Test-Path $BepInExPath)) { $BepInExPath = Join-Path $GenericGamePath "BepInEx" }
         if (-not (Test-Path $BepInExPath)) { $BepInExPath = Join-Path $GenericGamePath "Windows\BepInEx" }
-        $PluginsPath = Join-Path $BepInExPath "plugins"
-
-        if (Test-Path $PluginsPath) {
-            foreach ($Dll in $ExpectedDlls) {
-                $DeployPath = Join-Path $PluginsPath $Dll
-                if (-not (Test-Path $DeployPath)) {
-                    Write-Error "Post-Build Test Failed: DLL not deployed to BepInEx: $DeployPath"
-                    $AllDllsExist = $false
-                }
-                else {
-                    Write-Host "PASS: Deployed DLL found at $DeployPath" -ForegroundColor Green
-                }
-            }
-        }
-        else {
-            Write-Warning "Could not perform deployment tests; BepInEx plugins folder not found at expected path."
+        if (Test-Path (Join-Path $BepInExPath "plugins")) {
+            $PluginsPath = Join-Path $BepInExPath "plugins"
         }
     }
 
-    if (-Not $AllDllsExist) {
-        throw "Post-Build phase failed."
+    foreach ($Dll in $ExpectedDlls) {
+        $LocalPath = Join-Path $DllDir $Dll
+        $BuildPath = Join-Path $BuildDir $Dll
+
+        Assert-True (Test-Path -LiteralPath $LocalPath) "Local DLL exists: dll\$Dll"
+        Assert-True (Test-Path -LiteralPath $BuildPath) "Tracked release DLL exists: build\$Dll"
+
+        $LocalSize = (Get-Item -LiteralPath $LocalPath).Length
+        Assert-True ($LocalSize -gt 4096) "DLL size healthy: $Dll ($LocalSize bytes)"
+
+        # Verify valid .NET assembly metadata
+        $AsmName = [Reflection.AssemblyName]::GetAssemblyName($LocalPath)
+        Assert-True ($null -ne $AsmName) "Valid .NET metadata for $Dll ($($AsmName.Name))"
+
+        # Verify dll/ and build/ are byte-identical
+        $HashLocal = (Get-FileHash -LiteralPath $LocalPath -Algorithm SHA256).Hash
+        $HashBuild = (Get-FileHash -LiteralPath $BuildPath -Algorithm SHA256).Hash
+        Assert-True ($HashLocal -eq $HashBuild) "dll\$Dll and build\$Dll hashes match"
+
+        # Verify deployed game folder DLL is byte-identical
+        if ($PluginsPath) {
+            $DeployPath = Join-Path $PluginsPath $Dll
+            Assert-True (Test-Path -LiteralPath $DeployPath) "Deployed DLL exists in BepInEx\plugins\$Dll"
+            $HashDeploy = (Get-FileHash -LiteralPath $DeployPath -Algorithm SHA256).Hash
+            Assert-True ($HashLocal -eq $HashDeploy) "Deployed BepInEx\plugins\$Dll matches build hash"
+        }
     }
-    Write-Host "Post-Build Tests Passed." -ForegroundColor Green
 }
 
-# --- Main Execution ---
 try {
     Test-PreBuild
-    Write-Host "Triggering Build via build_all_mods.ps1..." -ForegroundColor Yellow
-    # Execute the build script
-    & (Join-Path $PSScriptRoot "build_all_mods.ps1")
+    if (-not $SkipBuild) {
+        Write-Host "`n--- 3. Compiling All 5 Plugins ---" -ForegroundColor Cyan
+        & (Join-Path $PSScriptRoot "build_all_mods.ps1")
+        Assert-True ($LASTEXITCODE -eq 0) "build_all_mods.ps1 succeeded"
+    }
     Test-PostBuild
-    Write-Host "All Tests and Build Completed Successfully." -ForegroundColor DarkGreen
+    Write-Host "`nALL TESTS PASSED!" -ForegroundColor Green
+    exit 0
 }
 catch {
-    Write-Error "Script execution failed: $_"
+    Write-Host "`nTEST SUITE FAILED: $_" -ForegroundColor Red
+    exit 1
 }
 finally {
     Stop-Transcript

@@ -1,179 +1,149 @@
 using System;
 using System.IO;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Text;
 using BepInEx;
 using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
-using System.Collections.Generic;
-using System.Linq;
-using System.Reflection;
+using UnityEngine.SceneManagement;
 using TRShared;
 
 namespace TRBarPlugin
 {
-    [BepInPlugin("com.lolaiur.trbar", "TRBar", "2.3.0")]
+    [BepInPlugin("com.lolaiur.trbar", "TRBar", "2.5.0")]
     [BepInProcess("TravellersRest.exe")]
     public class TRBarPlugin : BaseUnityPlugin
     {
         public static string LogPath;
+        private static BarTrackerManager _managerRef;
 
         void Awake()
         {
-            string logDir = Path.Combine(Paths.GameRootPath, "ModLogs");
-            Directory.CreateDirectory(logDir);
-            LogPath = Path.Combine(logDir, "bar_debug.txt");
-            try { File.Delete(LogPath); } catch {}
-            File.WriteAllText(LogPath, "TRBar 2.3.0\n");
-            Logger.LogInfo("TRBar 2.3.0");
-            
-            // Cleanup old
-            var old = FindObjectOfType<BarTrackerManager>();
-            if (old) Destroy(old.gameObject);
+            LogPath = Path.Combine(Path.Combine(Paths.GameRootPath, "ModLogs"), "bar_debug.txt");
+            ModLog.Init(LogPath, "TRBar 2.5.0");
+            Logger.LogInfo("TRBar 2.5.0");
+
+            BarTrackerManager old = FindObjectOfType<BarTrackerManager>();
+            if (old != null) Destroy(old.gameObject);
 
             GameObject go = new GameObject("TRBar_Tracker");
-            GameObject.DontDestroyOnLoad(go);
-            go.AddComponent<BarTrackerManager>();
-            
-            var loadMsg = new GameObject("LoadMsg").AddComponent<LoadStatusUI>();
-            loadMsg.ModName = "TRBar";
-            DontDestroyOnLoad(loadMsg.gameObject);
-            
-            UnityEngine.SceneManagement.SceneManager.sceneLoaded += OnSceneLoaded;
+            DontDestroyOnLoad(go);
+            _managerRef = go.AddComponent<BarTrackerManager>();
+
+            LoadStatusBanner banner = new GameObject("TRBar_LoadMsg").AddComponent<LoadStatusBanner>();
+            banner.ModName = "TRBar";
+            banner.SlotIndex = 2;
+            DontDestroyOnLoad(banner.gameObject);
+
+            SceneManager.sceneLoaded += OnSceneLoaded;
         }
 
-        void OnSceneLoaded(UnityEngine.SceneManagement.Scene scene, UnityEngine.SceneManagement.LoadSceneMode mode)
+        void OnDestroy()
         {
-             try {
-                var mgr = FindObjectOfType<BarTrackerManager>();
-                if (mgr == null) {
+            SceneManager.sceneLoaded -= OnSceneLoaded;
+        }
+
+        void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+        {
+            try
+            {
+                if (_managerRef == null) _managerRef = FindObjectOfType<BarTrackerManager>();
+                if (_managerRef == null)
+                {
                     GameObject go = new GameObject("TRBar_Tracker");
-                    GameObject.DontDestroyOnLoad(go);
-                    go.AddComponent<BarTrackerManager>();
-                } else {
-                    mgr.ForceRecreate();
+                    DontDestroyOnLoad(go);
+                    _managerRef = go.AddComponent<BarTrackerManager>();
                 }
-             } catch (Exception ex) {
-                 File.AppendAllText(LogPath, "SceneLoad Err: " + ex.Message + "\n");
-             }
-        }
-    }
-
-    public class LoadStatusUI : MonoBehaviour {
-        public string ModName = "";
-        private float alpha = 1f;
-        void OnGUI() {
-            if (alpha <= 0) { Destroy(this.gameObject); return; }
-            GUI.color = new Color(0.2f, 1f, 0.2f, alpha);
-            GUIStyle style = new GUIStyle(GUI.skin.label);
-            style.fontSize = 20; style.fontStyle = FontStyle.Bold;
-            
-            GUI.color = new Color(0, 0, 0, alpha);
-            GUI.Label(new Rect(21, 21, 400, 50), ModName + " Loaded!", style);
-            GUI.color = new Color(0.2f, 1f, 0.2f, alpha);
-            GUI.Label(new Rect(20, 20, 400, 50), ModName + " Loaded!", style);
-            
-            alpha -= Time.deltaTime / 5f;
-        }
-    }
-
-    internal static class BarReflection
-    {
-        private static readonly BindingFlags AnyStatic = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
-
-        public static T FindSingleton<T>() where T : class
-        {
-            Type type = typeof(T);
-
-            foreach (PropertyInfo prop in type.GetProperties(AnyStatic))
-            {
-                if (prop.PropertyType != type || prop.GetIndexParameters().Length != 0) continue;
-                try
+                else
                 {
-                    T value = prop.GetValue(null, null) as T;
-                    if (value != null) return value;
+                    _managerRef.OnSceneChanged();
                 }
-                catch { }
             }
-
-            foreach (FieldInfo field in type.GetFields(AnyStatic))
+            catch (Exception ex)
             {
-                if (field.FieldType != type) continue;
-                try
-                {
-                    T value = field.GetValue(null) as T;
-                    if (value != null) return value;
-                }
-                catch { }
+                ModLog.WriteErrorThrottled(LogPath, "sceneLoad", "SceneLoad Err: " + ex.Message, 10f);
             }
-
-            return UnityEngine.Object.FindObjectOfType(type) as T;
         }
     }
 
     public class BarTrackerManager : MonoBehaviour
     {
-        // UI
         private GameObject _uiObj;
         private Text _mainText;
         private RectTransform _panelRT;
         private bool _showUI = true;
-        
-        // Data
+
         private class KegData
         {
             public string Name;
             public int Qty;
-            public int Max;
             public float FlowRate;
             public int Id;
             public int PreviousQty;
-            public string Color;
+            public string ColorHex;
             public bool Special;
+            public int TrendState; // +1 trending, -1 unpopular, 0 neutral
         }
 
         private class FoodData
         {
             public string Name;
             public int Qty;
-            public object ItemRef;
             public float FlowRate;
             public int PreviousQty;
             public bool Special;
+            public int TrendState;
         }
 
-        private List<KegData> _kegs = new List<KegData>();
-        private List<FoodData> _food = new List<FoodData>();
-        // Previous-scan lookups and the food aggregator, reused across scans. These were rebuilt
-        // with LINQ ToDictionary on every pass, allocating a dictionary and closures each time.
-        private readonly Dictionary<int, KegData> _kegMap = new Dictionary<int, KegData>();
-        private readonly Dictionary<string, FoodData> _foodMap = new Dictionary<string, FoodData>();
-        private readonly Dictionary<string, FoodData> _foodCounts = new Dictionary<string, FoodData>();
-        
-        // Settings
-        private float _updateInterval = 2.0f;
-        private float _rescanInterval = 5.0f;
-        private float _nextDispenserScanTime = 0f;
+        private readonly List<KegData> _kegs = new List<KegData>(16);
+        private readonly List<FoodData> _food = new List<FoodData>(32);
+        private readonly Dictionary<int, KegData> _kegMap = new Dictionary<int, KegData>(16);
+        private readonly Dictionary<string, FoodData> _foodMap = new Dictionary<string, FoodData>(32);
+        private readonly Dictionary<string, FoodData> _foodCounts = new Dictionary<string, FoodData>(32);
+
+        private const float UpdateInterval = 2.0f;
+        private const float FallbackDispenserRescan = 10.0f;
+        private float _nextFallbackScanTime = 0f;
         private Coroutine _loopCoroutine;
-        private DrinkDispenser[] _cachedDispensers = new DrinkDispenser[0];
-        private FieldInfo _tavernOpenField;
 
-        // Memory Optimization
-        private System.Text.StringBuilder _sb = new System.Text.StringBuilder(512);
+        private TavernManager _cachedTavern;
+        private DrinkDispensersManager _cachedDispenserMgr;
+        private DrinkDispenser[] _fallbackDispensers = new DrinkDispenser[0];
 
+        private static readonly FieldInfo TavernOpenField =
+            typeof(TavernManager).GetField("_open", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+        private static readonly FieldInfo DispenserSpriteColorField =
+            typeof(DrinkDispenser).GetField("_spriteColor", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+        private static readonly FieldInfo ItemInstanceItemField =
+            typeof(ItemInstance).GetField("item", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
+        private static readonly FieldInfo ItemIdField =
+            typeof(Item).GetField("id", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
 
-        
+        private readonly Dictionary<Item, string> _itemNameCache = new Dictionary<Item, string>(64);
+        private readonly Dictionary<int, string> _colorHexCache = new Dictionary<int, string>(16);
+
+        private readonly StringBuilder _sb = new StringBuilder(1024);
+        private string _lastText;
+
         void Start()
         {
-            try {
+            try
+            {
                 CreateUI();
                 EnsureGameLoop();
-            } catch {}
+            }
+            catch { }
         }
 
         void OnEnable() { EnsureGameLoop(); }
+
         void OnDisable()
         {
-            if (_loopCoroutine != null) {
+            if (_loopCoroutine != null)
+            {
                 StopCoroutine(_loopCoroutine);
                 _loopCoroutine = null;
             }
@@ -184,36 +154,60 @@ namespace TRBarPlugin
             if (Input.GetKeyDown(KeyCode.F3))
             {
                 _showUI = !_showUI;
-                if (_uiObj != null) _uiObj.SetActive(_showUI);
+                if (_uiObj != null)
+                {
+                    _uiObj.SetActive(_showUI);
+                    if (_showUI)
+                    {
+                        try
+                        {
+                            ScanBar();
+                            UpdateText();
+                        }
+                        catch { }
+                    }
+                }
             }
         }
 
-        public void ForceRecreate()
+        public void OnSceneChanged()
         {
-            try {
+            _cachedTavern = null;
+            _cachedDispenserMgr = null;
+            _fallbackDispensers = new DrinkDispenser[0];
+            _nextFallbackScanTime = 0f;
+            _itemNameCache.Clear();
+
+            try
+            {
                 if (_uiObj == null) CreateUI();
                 EnsureGameLoop();
-            } catch {}
+            }
+            catch { }
         }
 
         private void EnsureGameLoop()
         {
-            if (_loopCoroutine == null) {
+            if (_loopCoroutine == null)
+            {
                 _loopCoroutine = StartCoroutine(GameLoop());
             }
         }
 
-        System.Collections.IEnumerator GameLoop()
+        private IEnumerator GameLoop()
         {
-            WaitForSecondsRealtime wait = new WaitForSecondsRealtime(_updateInterval);
+            WaitForSecondsRealtime wait = new WaitForSecondsRealtime(UpdateInterval);
             while (true)
             {
                 if (_uiObj == null) CreateUI();
-                if (_showUI && _uiObj != null && _uiObj.activeInHierarchy) {
-                    try {
+                if (_showUI && _uiObj != null && _uiObj.activeInHierarchy)
+                {
+                    try
+                    {
                         ScanBar();
                         UpdateText();
-                    } catch {}
+                    }
+                    catch { }
                 }
                 yield return wait;
             }
@@ -221,8 +215,12 @@ namespace TRBarPlugin
 
         private void CreateUI()
         {
-            try {
+            try
+            {
                 if (_uiObj != null) return;
+
+                Font uiFont = UIFontUtil.GetUIFont();
+                Font monoFont = UIFontUtil.GetMonoFont(12);
 
                 _uiObj = new GameObject("TRBarCanvas");
                 DontDestroyOnLoad(_uiObj);
@@ -245,11 +243,10 @@ namespace TRBarPlugin
                 border.raycastTarget = false;
 
                 _panelRT = panel.GetComponent<RectTransform>();
-                if (_panelRT == null) _panelRT = panel.AddComponent<RectTransform>();
-
-                _panelRT.anchorMin = new Vector2(1, 1); _panelRT.anchorMax = new Vector2(1, 1);
+                _panelRT.anchorMin = new Vector2(1, 1);
+                _panelRT.anchorMax = new Vector2(1, 1);
                 _panelRT.pivot = new Vector2(1, 1);
-                _panelRT.anchoredPosition = new Vector2(-20, -600);
+                _panelRT.anchoredPosition = new Vector2(-20, -585);
                 _panelRT.sizeDelta = new Vector2(360, 400);
 
                 GameObject bg = new GameObject("Background");
@@ -261,10 +258,10 @@ namespace TRBarPlugin
                 bg.AddComponent<WindowPointerFocus>();
 
                 RectTransform bgRT = bg.GetComponent<RectTransform>();
-                if (bgRT == null) bgRT = bg.AddComponent<RectTransform>();
-
-                bgRT.anchorMin = Vector2.zero; bgRT.anchorMax = Vector2.one;
-                bgRT.offsetMin = new Vector2(2, 2); bgRT.offsetMax = new Vector2(-2, -2);
+                bgRT.anchorMin = Vector2.zero;
+                bgRT.anchorMax = Vector2.one;
+                bgRT.offsetMin = new Vector2(2, 2);
+                bgRT.offsetMax = new Vector2(-2, -2);
 
                 GameObject header = new GameObject("Header");
                 header.transform.SetParent(bg.transform, false);
@@ -273,101 +270,92 @@ namespace TRBarPlugin
                 hImg.color = new Color(0.25f, 0.15f, 0.05f, 1f);
 
                 RectTransform headerRT = header.GetComponent<RectTransform>();
-                if (headerRT == null) headerRT = header.AddComponent<RectTransform>();
-
-                headerRT.anchorMin = new Vector2(0, 1); headerRT.anchorMax = new Vector2(1, 1);
+                headerRT.anchorMin = new Vector2(0, 1);
+                headerRT.anchorMax = new Vector2(1, 1);
                 headerRT.pivot = new Vector2(0, 1);
                 headerRT.anchoredPosition = Vector2.zero;
                 headerRT.sizeDelta = new Vector2(0, 30);
 
-                Font uiFont = null;
-                try {
-                    var fonts = Resources.FindObjectsOfTypeAll<Font>();
-                    if (fonts != null && fonts.Length > 0) {
-                        uiFont = fonts.FirstOrDefault(f => f.name == "Arial");
-                        if (uiFont == null) uiFont = fonts[0];
-                    }
-                    if (uiFont == null) uiFont = Resources.GetBuiltinResource<Font>("Arial.ttf");
-                } catch {}
+                GameObject hTitle = new GameObject("Title");
+                hTitle.transform.SetParent(header.transform, false);
+                Text ht = hTitle.AddComponent<Text>();
+                if (uiFont != null) ht.font = uiFont;
+                ht.text = "TR BAR TRACKER 2.5.0 (F3)";
+                ht.alignment = TextAnchor.MiddleCenter;
+                ht.color = new Color(1f, 0.8f, 0.4f);
+                ht.fontSize = 14;
+                ht.raycastTarget = false;
 
-                try {
-                    GameObject hTitle = new GameObject("Title");
-                    hTitle.transform.SetParent(header.transform, false);
-                    Text ht = hTitle.AddComponent<Text>();
-                    if (uiFont != null) ht.font = uiFont;
-                    ht.text = "TR BAR TRACKER 2.3.0 (F3)";
-                    ht.alignment = TextAnchor.MiddleCenter;
-                    ht.color = new Color(1f, 0.8f, 0.4f);
-                    ht.fontSize = 14;
-                    ht.raycastTarget = false;
+                RectTransform htRT = hTitle.GetComponent<RectTransform>();
+                htRT.anchorMin = Vector2.zero;
+                htRT.anchorMax = Vector2.one;
+                htRT.offsetMin = Vector2.zero;
+                htRT.offsetMax = Vector2.zero;
 
-                    RectTransform htRT = hTitle.GetComponent<RectTransform>();
-                    if (htRT == null) htRT = hTitle.AddComponent<RectTransform>();
-
-                    htRT.anchorMin = Vector2.zero; htRT.anchorMax = Vector2.one;
-                    htRT.offsetMin = Vector2.zero; htRT.offsetMax = Vector2.zero;
-                } catch {}
-                
-                // Drag
-                WindowDestroyer drag = header.AddComponent<WindowDestroyer>();
-                drag.TargetMover = _panelRT;
+                WindowDragger drag = header.AddComponent<WindowDragger>();
+                drag.TargetRect = _panelRT;
 
                 // --- SCROLL VIEW ---
                 GameObject scrollObj = new GameObject("Scroll View");
                 scrollObj.transform.SetParent(bg.transform, false);
                 RectTransform scrollRT = scrollObj.AddComponent<RectTransform>();
-                scrollRT.anchorMin = Vector2.zero; scrollRT.anchorMax = Vector2.one;
-                scrollRT.offsetMin = new Vector2(10, 25);
-                scrollRT.offsetMax = new Vector2(-25, -35); // Margin for scrollbar
-                
+                scrollRT.anchorMin = Vector2.zero;
+                scrollRT.anchorMax = Vector2.one;
+                scrollRT.offsetMin = new Vector2(10, 22);
+                scrollRT.offsetMax = new Vector2(-24, -35);
+
                 ScrollRect sr = scrollObj.AddComponent<ScrollRect>();
-                sr.horizontal = false; sr.vertical = true;
-                sr.scrollSensitivity = 25f; sr.movementType = ScrollRect.MovementType.Elastic;
+                sr.horizontal = false;
+                sr.vertical = true;
+                sr.scrollSensitivity = 25f;
+                sr.movementType = ScrollRect.MovementType.Elastic;
                 sr.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHide;
 
-                // Viewport
                 GameObject viewport = new GameObject("Viewport");
                 viewport.transform.SetParent(scrollObj.transform, false);
                 viewport.AddComponent<WindowPointerFocus>();
                 RectTransform viewRT = viewport.AddComponent<RectTransform>();
-                viewRT.anchorMin = Vector2.zero; viewRT.anchorMax = Vector2.one;
-                viewRT.sizeDelta = Vector2.zero;
-                viewRT.offsetMin = Vector2.zero; viewRT.offsetMax = Vector2.zero;
+                viewRT.anchorMin = Vector2.zero;
+                viewRT.anchorMax = Vector2.one;
+                viewRT.offsetMin = Vector2.zero;
+                viewRT.offsetMax = Vector2.zero;
                 viewport.AddComponent<RectMask2D>();
                 Image vImg = viewport.AddComponent<Image>();
-                vImg.color = new Color(0, 0, 0, 0); // Transparent raycast target for scrolling
+                vImg.color = new Color(0, 0, 0, 0);
                 vImg.raycastTarget = true;
                 sr.viewport = viewRT;
 
-                // Content
                 GameObject content = new GameObject("Content");
                 content.transform.SetParent(viewport.transform, false);
                 RectTransform contentRT = content.AddComponent<RectTransform>();
-                contentRT.anchorMin = new Vector2(0, 1); contentRT.anchorMax = new Vector2(1, 1);
+                contentRT.anchorMin = new Vector2(0, 1);
+                contentRT.anchorMax = new Vector2(1, 1);
                 contentRT.pivot = new Vector2(0, 1);
-                contentRT.sizeDelta = new Vector2(0, 0);
-                contentRT.offsetMin = Vector2.zero; contentRT.offsetMax = Vector2.zero;
+                contentRT.sizeDelta = Vector2.zero;
                 sr.content = contentRT;
-                
+
                 ContentSizeFitter csf = content.AddComponent<ContentSizeFitter>();
                 csf.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
                 VerticalLayoutGroup vlg = content.AddComponent<VerticalLayoutGroup>();
-                vlg.childControlHeight = true; vlg.childControlWidth = true;
-                vlg.childForceExpandHeight = false; vlg.childForceExpandWidth = true;
+                vlg.childControlHeight = true;
+                vlg.childControlWidth = true;
+                vlg.childForceExpandHeight = false;
+                vlg.childForceExpandWidth = true;
 
                 // --- SCROLLBAR ---
                 GameObject scrollbarObj = new GameObject("Scrollbar Vertical");
                 scrollbarObj.transform.SetParent(bg.transform, false);
                 RectTransform sbRT = scrollbarObj.AddComponent<RectTransform>();
-                sbRT.anchorMin = new Vector2(1, 0); sbRT.anchorMax = new Vector2(1, 1);
+                sbRT.anchorMin = new Vector2(1, 0);
+                sbRT.anchorMax = new Vector2(1, 1);
                 sbRT.pivot = new Vector2(1, 1);
-                sbRT.anchoredPosition = new Vector2(-5, -35); 
-                sbRT.sizeDelta = new Vector2(15, -60);
-                
+                sbRT.anchoredPosition = new Vector2(-4, -35);
+                sbRT.sizeDelta = new Vector2(14, -58);
+
                 Image sbBgImg = scrollbarObj.AddComponent<Image>();
                 sbBgImg.color = new Color(0.1f, 0.1f, 0.1f, 0.5f);
                 sbBgImg.raycastTarget = false;
-                
+
                 Scrollbar sb = scrollbarObj.AddComponent<Scrollbar>();
                 sb.direction = Scrollbar.Direction.BottomToTop;
                 sr.verticalScrollbar = sb;
@@ -375,45 +363,40 @@ namespace TRBarPlugin
                 GameObject slidingArea = new GameObject("Sliding Area");
                 slidingArea.transform.SetParent(scrollbarObj.transform, false);
                 RectTransform slideRT = slidingArea.AddComponent<RectTransform>();
-                slideRT.anchorMin = Vector2.zero; slideRT.anchorMax = Vector2.one;
-                slideRT.sizeDelta = Vector2.zero;
-                slideRT.offsetMin = Vector2.zero; slideRT.offsetMax = Vector2.zero;
+                slideRT.anchorMin = Vector2.zero;
+                slideRT.anchorMax = Vector2.one;
+                slideRT.offsetMin = Vector2.zero;
+                slideRT.offsetMax = Vector2.zero;
 
                 GameObject handle = new GameObject("Handle");
                 handle.transform.SetParent(slidingArea.transform, false);
                 RectTransform handleRT = handle.AddComponent<RectTransform>();
-                handleRT.sizeDelta = Vector2.zero;
-                handleRT.offsetMin = Vector2.zero; handleRT.offsetMax = Vector2.zero;
+                handleRT.offsetMin = Vector2.zero;
+                handleRT.offsetMax = Vector2.zero;
                 Image handleImg = handle.AddComponent<Image>();
-                handleImg.color = new Color(0.4f, 0.4f, 0.4f, 0.8f);
+                handleImg.color = new Color(0.45f, 0.35f, 0.25f, 0.85f);
                 sb.handleRect = handleRT;
                 sb.targetGraphic = handleImg;
 
-                // Text Content
+                // --- TEXT CONTENT ---
                 GameObject textObj = new GameObject("ContentText");
-                textObj.transform.SetParent(content.transform, false); // Inside Scroll View
+                textObj.transform.SetParent(content.transform, false);
                 _mainText = textObj.AddComponent<Text>();
-
-                try {
-                    Font con = Font.CreateDynamicFontFromOSFont("Consolas", 12);
-                    if (con != null) _mainText.font = con;
-                    else if (uiFont != null) _mainText.font = uiFont;
-                }
-                catch { if (uiFont != null) _mainText.font = uiFont; }
-
+                if (monoFont != null) _mainText.font = monoFont;
                 _mainText.color = Color.white;
                 _mainText.fontSize = 12;
+                _mainText.lineSpacing = 1.1f;
                 _mainText.alignment = TextAnchor.UpperLeft;
-                _mainText.horizontalOverflow = HorizontalWrapMode.Overflow; 
-                _mainText.verticalOverflow = VerticalWrapMode.Truncate;
-                
-                // Trt managed by VerticalLayoutGroup now
+                _mainText.horizontalOverflow = HorizontalWrapMode.Overflow;
+                _mainText.verticalOverflow = VerticalWrapMode.Overflow;
+                _mainText.raycastTarget = false;
 
-                // --- RESIZE GRIP (Bottom-Right Triangle) ---
+                // --- RESIZE GRIP ---
                 GameObject grip = new GameObject("ResizeGrip");
                 grip.transform.SetParent(bg.transform, false);
                 RectTransform gripRT = grip.AddComponent<RectTransform>();
-                gripRT.anchorMin = new Vector2(1, 0); gripRT.anchorMax = new Vector2(1, 0);
+                gripRT.anchorMin = new Vector2(1, 0);
+                gripRT.anchorMax = new Vector2(1, 0);
                 gripRT.pivot = new Vector2(1, 0);
                 gripRT.anchoredPosition = Vector2.zero;
                 gripRT.sizeDelta = new Vector2(20, 20);
@@ -424,13 +407,15 @@ namespace TRBarPlugin
                 GameObject tri = new GameObject("Triangle");
                 tri.transform.SetParent(grip.transform, false);
                 Text triText = tri.AddComponent<Text>();
-                triText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+                if (uiFont != null) triText.font = uiFont;
                 triText.text = "\u25E2";
                 triText.fontSize = 16;
                 triText.color = new Color(1f, 0.9f, 0.7f, 0.8f);
                 triText.alignment = TextAnchor.MiddleCenter;
+                triText.raycastTarget = false;
                 RectTransform triRT = tri.GetComponent<RectTransform>();
-                triRT.anchorMin = Vector2.zero; triRT.anchorMax = Vector2.one;
+                triRT.anchorMin = Vector2.zero;
+                triRT.anchorMax = Vector2.one;
                 triRT.sizeDelta = Vector2.zero;
 
                 ResizeHandler rh = grip.AddComponent<ResizeHandler>();
@@ -443,421 +428,479 @@ namespace TRBarPlugin
                 btnImg.color = new Color(0.18f, 0.28f, 0.18f, 1f);
 
                 RectTransform btnRT = btnObj.GetComponent<RectTransform>();
-                if (btnRT == null) btnRT = btnObj.AddComponent<RectTransform>();
-                btnRT.anchorMin = new Vector2(1, 0.5f); btnRT.anchorMax = new Vector2(1, 0.5f);
+                btnRT.anchorMin = new Vector2(1, 0.5f);
+                btnRT.anchorMax = new Vector2(1, 0.5f);
                 btnRT.pivot = new Vector2(1, 0.5f);
                 btnRT.anchoredPosition = new Vector2(-5, 0);
                 btnRT.sizeDelta = new Vector2(18, 18);
 
                 Button btn = btnObj.AddComponent<Button>();
                 btn.targetGraphic = btnImg;
+                UIStyleUtil.ApplyButtonColors(btn, btnImg.color);
+
                 GameObject btnLabelObj = new GameObject("Label");
                 btnLabelObj.transform.SetParent(btnObj.transform, false);
                 Text btnLabel = btnLabelObj.AddComponent<Text>();
-                btnLabel.font = uiFont != null ? uiFont : Resources.GetBuiltinResource<Font>("Arial.ttf");
+                if (uiFont != null) btnLabel.font = uiFont;
                 btnLabel.text = "-";
                 btnLabel.alignment = TextAnchor.MiddleCenter;
                 btnLabel.color = Color.white;
                 btnLabel.fontStyle = FontStyle.Bold;
                 btnLabel.raycastTarget = false;
                 RectTransform btnLabelRT = btnLabelObj.GetComponent<RectTransform>();
-                btnLabelRT.anchorMin = Vector2.zero; btnLabelRT.anchorMax = Vector2.one;
-                btnLabelRT.offsetMin = Vector2.zero; btnLabelRT.offsetMax = Vector2.zero;
+                btnLabelRT.anchorMin = Vector2.zero;
+                btnLabelRT.anchorMax = Vector2.one;
+                btnLabelRT.offsetMin = Vector2.zero;
+                btnLabelRT.offsetMax = Vector2.zero;
+
                 CollapseHandler ch = btnObj.AddComponent<CollapseHandler>();
                 ch.PanelRect = _panelRT;
-                ch.ContentObj = scrollObj; // Collapse the scroll view hierarchy
-                ch.ExpandedHeight = 400;
-                ch.CollapsedHeight = 35;
+                ch.ContentObj = scrollObj;
+                ch.ExtraHideObj = scrollbarObj;
+                ch.ExtraHideObj2 = grip;
+                ch.ExpandedHeight = 400f;
+                ch.CollapsedHeight = 34f;
                 ch.Label = btnLabel;
                 btn.onClick.AddListener(ch.OnToggle);
 
                 _mainText.text = "Waiting for data...";
                 UIRaycastUtil.Optimize(_uiObj);
-
-            } catch (Exception ex) {
-                try {
-                    File.AppendAllText(TRBarPlugin.LogPath, "UI Err: " + ex.Message + "\n");
-                    if (_uiObj != null) { Destroy(_uiObj); _uiObj = null; }
-                } catch {}
+                _uiObj.SetActive(_showUI);
             }
+            catch (Exception ex)
+            {
+                ModLog.WriteErrorThrottled(TRBarPlugin.LogPath, "CreateUI", "UI Err: " + ex.Message, 30f);
+                if (_uiObj != null)
+                {
+                    Destroy(_uiObj);
+                    _uiObj = null;
+                }
+            }
+        }
+
+        private Slot GetActiveDispenserSlot(DrinkDispenser d)
+        {
+            if (d == null || d.slots == null || d.slots.Length == 0) return null;
+            if (!d.isBeerTap && d.slots.Length > 1 && d.slots[1] != null && d.slots[1].itemInstance != null)
+            {
+                return d.slots[1];
+            }
+            return d.slots[0];
+        }
+
+        private IList<DrinkDispenser> GetDispensersFast()
+        {
+            if (_cachedDispenserMgr == null)
+            {
+                _cachedDispenserMgr = FastReflection.GetStaticFieldSingleton<DrinkDispensersManager>();
+            }
+            if (_cachedDispenserMgr != null && _cachedDispenserMgr.allDrinkDispensers != null)
+            {
+                return _cachedDispenserMgr.allDrinkDispensers;
+            }
+
+            if (Time.unscaledTime >= _nextFallbackScanTime)
+            {
+                _fallbackDispensers = FindObjectsOfType<DrinkDispenser>();
+                _nextFallbackScanTime = Time.unscaledTime + FallbackDispenserRescan;
+            }
+            return _fallbackDispensers;
         }
 
         private void ScanBar()
         {
-            try {
-                // --- 1. Tavern Open State ---
+            try
+            {
+                // --- 1. Tavern Open State (O(1) cached singleton) ---
                 bool isOpen = false;
-                TavernManager tavernManager = BarReflection.FindSingleton<TavernManager>();
-                if (tavernManager != null)
+                if (_cachedTavern == null) _cachedTavern = FastReflection.GetStaticFieldSingleton<TavernManager>();
+                if (_cachedTavern != null && TavernOpenField != null)
                 {
-                    if (_tavernOpenField == null)
-                    {
-                        _tavernOpenField = typeof(TavernManager).GetField("_open", BindingFlags.Instance | BindingFlags.NonPublic);
-                    }
-
-                    if (_tavernOpenField != null)
-                    {
-                        isOpen = (bool)_tavernOpenField.GetValue(tavernManager);
-                    }
+                    isOpen = (bool)TavernOpenField.GetValue(_cachedTavern);
                 }
 
-                // --- 2. Track Taps (Kegs) ---
+                // O(1) static-field checks — zero FindObjectOfType scans.
+                bool halloweenActive = FastReflection.GetStaticFieldSingleton<HalloweenEvent>() != null;
+                Trends trends = null;
+                try
+                {
+                    if (Trends.HasUnlockedTrends())
+                    {
+                        trends = FastReflection.GetStaticFieldSingleton<Trends>();
+                    }
+                }
+                catch { }
+
+                // --- 2. Track Taps & Service Barrels (O(1) manager list) ---
                 _kegMap.Clear();
-                foreach (var prevKeg in _kegs) _kegMap[prevKeg.Id] = prevKeg;
+                for (int i = 0; i < _kegs.Count; i++) _kegMap[_kegs[i].Id] = _kegs[i];
                 _kegs.Clear();
 
-                if (_cachedDispensers.Length == 0 || Time.unscaledTime >= _nextDispenserScanTime)
+                IList<DrinkDispenser> dispensers = GetDispensersFast();
+                for (int i = 0; i < dispensers.Count; i++)
                 {
-                    _cachedDispensers = FindObjectsOfType<DrinkDispenser>();
-                    _nextDispenserScanTime = Time.unscaledTime + _rescanInterval;
-                }
+                    DrinkDispenser d = dispensers[i];
+                    if (d == null || !d.isActiveAndEnabled) continue;
 
-                var barInv = BarMenuInventory.GetInstance();
+                    Slot slot = GetActiveDispenserSlot(d);
+                    if (slot == null || slot.itemInstance == null) continue;
 
-                foreach (var d in _cachedDispensers)
-                {
-                    if (d == null || !d.isActiveAndEnabled || d.slots == null || d.slots.Length == 0 || d.slots[0].itemInstance == null) {
-                        continue;
-                    }
-
-                    var slot = d.slots[0];
-                    int uniqueId = d.GetInstanceID();
-
-                    int qty = 0;
-                    string name = "Unknown";
-                    string colorHex = "#FFFFFF";
-                    
-                    string dispenserColor = GetDispenserColorHex(d);
-                    if (dispenserColor != null) colorHex = dispenserColor;
-
-                    var keg = slot.itemInstance as OldKegInstance;
-
-                    if (keg != null) {
-                         qty = keg.beersLeft;
-                         name = GetItemName(keg);
-                    } else if (slot.itemInstance is FoodInstance) {
-                         name = GetItemName(slot.itemInstance);
-                         qty = GetSlotStack(slot, 1);
-                    } else {
-                        continue;
-                    }
-                    
-                    if (string.IsNullOrEmpty(name) || name == "Unknown") {
-                         string raw = slot.itemInstance.ToString();
-                         if (raw.Contains("-")) {
-                             var parts = raw.Split('-');
-                             if (parts.Length > 1) name = parts[1].Trim();
-                             if (name.EndsWith("(Food)")) name = name.Replace("(Food)", "").Trim();
-                         }
-                    }
-
-                    if (!string.IsNullOrEmpty(name)) {
-                        if (name.Contains(" - ")) {
-                            var parts = name.Split(new string[]{" - "}, StringSplitOptions.RemoveEmptyEntries);
-                            if (parts.Length > 1) name = parts[parts.Length - 1].Trim();
-                        }
-                        if (name.EndsWith("(Food)")) name = name.Replace("(Food)", "").Trim();
-                    }
-                    if (string.IsNullOrEmpty(name)) name = "Unknown";
-
-                    float rate = 0;
-                    KegData oldData;
-                    if (_kegMap.TryGetValue(uniqueId, out oldData))
+                    int qty;
+                    OldKegInstance keg = slot.itemInstance as OldKegInstance;
+                    if (keg != null)
                     {
-                        int diff = oldData.PreviousQty - qty;
-                        if (diff < 0) {
-                            // qty went up (refill/restock, e.g. by the autoloader) — resync the
-                            // baseline without treating it as a flow event, so a refill does not
-                            // zero the measured rate.
-                            rate = oldData.FlowRate;
-                        } else {
-                            if (diff > 0 && isOpen && diff < 20) rate = diff * (60f / _updateInterval);
-                            if (diff == 0) rate = Mathf.Lerp(oldData.FlowRate, 0f, 0.1f);
-                            else rate = Mathf.Lerp(oldData.FlowRate, rate, 0.5f);
-                        }
-
-                        oldData.PreviousQty = qty;
-                        oldData.Qty = qty;
-                        oldData.FlowRate = rate;
-                        oldData.Name = name;
-                        oldData.Color = colorHex;
-                        oldData.Special = IsSpecialItem(slot.itemInstance);
-                        _kegs.Add(oldData);
+                        qty = keg.beersLeft;
+                    }
+                    else if (slot.itemInstance is FoodInstance)
+                    {
+                        qty = slot.Stack;
                     }
                     else
                     {
-                        _kegs.Add(new KegData { Id = uniqueId, Name = name, Qty = qty, Max = 20, PreviousQty = qty, FlowRate = 0, Color = colorHex, Special = IsSpecialItem(slot.itemInstance) });
+                        continue;
+                    }
+
+                    int uniqueId = d.GetInstanceID();
+                    Item itemObj = GetItemDef(slot.itemInstance);
+                    string name = GetCachedItemName(itemObj, slot.itemInstance);
+                    string colorHex = GetDispenserColorHex(d);
+
+                    Food foodDef = itemObj as Food;
+                    bool special = halloweenActive && foodDef != null && foodDef.halloweenFood;
+                    int trendState = GetTrendState(trends, foodDef);
+
+                    float rate = 0f;
+                    KegData entry;
+                    if (_kegMap.TryGetValue(uniqueId, out entry))
+                    {
+                        int diff = entry.PreviousQty - qty;
+                        if (diff < 0)
+                        {
+                            // Refill/restock (e.g. autoloader) — preserve measured flow rate.
+                            rate = entry.FlowRate;
+                        }
+                        else
+                        {
+                            if (diff > 0 && isOpen && diff < 20) rate = diff * (60f / UpdateInterval);
+                            if (diff == 0) rate = Mathf.Lerp(entry.FlowRate, 0f, 0.1f);
+                            else rate = Mathf.Lerp(entry.FlowRate, rate, 0.5f);
+                        }
+
+                        entry.PreviousQty = qty;
+                        entry.Qty = qty;
+                        entry.FlowRate = rate;
+                        entry.Name = name;
+                        entry.ColorHex = colorHex;
+                        entry.Special = special;
+                        entry.TrendState = trendState;
+                        _kegs.Add(entry);
+                    }
+                    else
+                    {
+                        entry = new KegData();
+                        entry.Id = uniqueId;
+                        entry.Name = name;
+                        entry.Qty = qty;
+                        entry.PreviousQty = qty;
+                        entry.FlowRate = 0f;
+                        entry.ColorHex = colorHex;
+                        entry.Special = special;
+                        entry.TrendState = trendState;
+                        _kegs.Add(entry);
                     }
                 }
-                _kegs.Sort((a,b) => a.Name.CompareTo(b.Name));
+                _kegs.Sort(CompareKegs);
 
-                // --- 3. Track Food ---
-                // previous scan, for flow rate (reused, see _kegMap above)
+                // --- 3. Track Food (reuse pooled FoodData entries) ---
                 _foodMap.Clear();
-                foreach (var prevFood in _food) _foodMap[prevFood.Name] = prevFood;
+                for (int i = 0; i < _food.Count; i++) _foodMap[_food[i].Name] = _food[i];
                 _food.Clear();
-                // barInv is already initialized above for the dump logic
+
+                BarMenuInventory barInv = BarMenuInventory.GetInstance();
                 if (barInv != null && barInv.slots != null)
                 {
-                    Dictionary<string, FoodData> counts = _foodCounts;
-                    counts.Clear();
-                    foreach (var slot in barInv.slots)
+                    _foodCounts.Clear();
+                    Slot[] slots = barInv.slots;
+                    for (int i = 0; i < slots.Length; i++)
                     {
-                        if (slot != null && slot.itemInstance != null)
+                        Slot slot = slots[i];
+                        if (slot == null || slot.itemInstance == null) continue;
+                        int stack = slot.Stack;
+                        if (stack <= 0) continue;
+
+                        Item itemObj = GetItemDef(slot.itemInstance);
+                        string name = GetCachedItemName(itemObj, slot.itemInstance);
+
+                        FoodData existing;
+                        if (_foodCounts.TryGetValue(name, out existing))
                         {
-                            string name = GetItemName(slot.itemInstance);
+                            existing.Qty += stack;
+                        }
+                        else
+                        {
+                            Food foodDef = itemObj as Food;
+                            bool special = halloweenActive && foodDef != null && foodDef.halloweenFood;
+                            int trendState = GetTrendState(trends, foodDef);
 
-                            if (!string.IsNullOrEmpty(name)) {
-                                if (name.Contains(" - ")) {
-                                    var parts = name.Split(new string[]{" - "}, StringSplitOptions.RemoveEmptyEntries);
-                                    if (parts.Length > 1) name = parts[parts.Length - 1].Trim();
-                                }
-                                if (name.EndsWith("(Food)")) name = name.Replace("(Food)", "").Trim();
+                            FoodData pooled;
+                            if (!_foodMap.TryGetValue(name, out pooled))
+                            {
+                                pooled = new FoodData();
+                                pooled.Name = name;
+                                pooled.PreviousQty = stack;
+                                pooled.FlowRate = 0f;
                             }
-
-                            if (string.IsNullOrEmpty(name)) name = "Unknown";
-                            
-                            // Get Stack Size
-                            int stack = GetSlotStack(slot, 1);
-
-                            // Aggregation with ItemRef
-                            if (counts.ContainsKey(name)) {
-                                counts[name].Qty += stack;
-                            } else {
-                                counts[name] = new FoodData { Name = name, Qty = stack, ItemRef = slot.itemInstance, Special = IsSpecialItem(slot.itemInstance) };
-                            }
+                            pooled.Qty = stack;
+                            pooled.Special = special;
+                            pooled.TrendState = trendState;
+                            _foodCounts[name] = pooled;
                         }
                     }
-                    foreach (var foodData in counts.Values) {
-                        // Flow rate (refill-tolerant, same approach as taps).
-                        FoodData prev;
-                        if (_foodMap.TryGetValue(foodData.Name, out prev)) {
-                            int diff = prev.PreviousQty - foodData.Qty;
+
+                    foreach (KeyValuePair<string, FoodData> kv in _foodCounts)
+                    {
+                        FoodData fd = kv.Value;
+                        if (_foodMap.ContainsKey(fd.Name))
+                        {
+                            int diff = fd.PreviousQty - fd.Qty;
                             float rate;
-                            if (diff < 0) rate = prev.FlowRate;
-                            else {
-                                if (diff > 0 && isOpen && diff < 50) rate = diff * (60f / _updateInterval); else rate = 0f;
-                                if (diff == 0) rate = Mathf.Lerp(prev.FlowRate, 0f, 0.1f);
-                                else rate = Mathf.Lerp(prev.FlowRate, rate, 0.5f);
+                            if (diff < 0)
+                            {
+                                rate = fd.FlowRate;
                             }
-                            foodData.PreviousQty = foodData.Qty;
-                            foodData.FlowRate = rate;
-                        } else {
-                            foodData.PreviousQty = foodData.Qty;
-                            foodData.FlowRate = 0f;
+                            else
+                            {
+                                rate = (diff > 0 && isOpen && diff < 50) ? (diff * (60f / UpdateInterval)) : 0f;
+                                if (diff == 0) rate = Mathf.Lerp(fd.FlowRate, 0f, 0.1f);
+                                else rate = Mathf.Lerp(fd.FlowRate, rate, 0.5f);
+                            }
+                            fd.PreviousQty = fd.Qty;
+                            fd.FlowRate = rate;
                         }
-                        _food.Add(foodData);
+                        else
+                        {
+                            fd.PreviousQty = fd.Qty;
+                            fd.FlowRate = 0f;
+                        }
+                        _food.Add(fd);
                     }
+                    _food.Sort(CompareFood);
                 }
-
-            } catch (Exception ex) {
-                 File.AppendAllText(TRBarPlugin.LogPath, "Scan Err: " + ex.Message + "\n");
+            }
+            catch (Exception ex)
+            {
+                ModLog.WriteErrorThrottled(TRBarPlugin.LogPath, "scan", "Scan Err: " + ex.Message, 30f);
             }
         }
 
+        private static int CompareKegs(KegData a, KegData b)
+        {
+            return string.Compare(a.Name, b.Name, StringComparison.Ordinal);
+        }
+
+        private static int CompareFood(FoodData a, FoodData b)
+        {
+            return string.Compare(a.Name, b.Name, StringComparison.Ordinal);
+        }
+
+        private static int GetTrendState(Trends trends, Food food)
+        {
+            if (trends == null || food == null) return 0;
+            try
+            {
+                if (trends.IsTrendingMeal(food)) return 1;
+                if (trends.IsUnpopularTrendingMeal(food)) return -1;
+            }
+            catch { }
+            return 0;
+        }
+
+        private static void AppendPaddedName(StringBuilder sb, string name, int maxLen, int padWidth, bool special, int trendState)
+        {
+            int len = name.Length > maxLen ? maxLen : name.Length;
+            if (special) sb.Append("<color=#FFA500>");
+            sb.Append(name, 0, len);
+            if (special) sb.Append("</color>");
+
+            if (trendState > 0)
+            {
+                sb.Append("<color=#66ff66>\u25B2</color>");
+                len++;
+            }
+            else if (trendState < 0)
+            {
+                sb.Append("<color=#ff6666>\u25BC</color>");
+                len++;
+            }
+
+            for (int i = len; i < padWidth; i++) sb.Append(' ');
+        }
 
         private void UpdateText()
         {
             if (_mainText == null) return;
-            
-            try {
-                _sb.Clear();
-                _sb.AppendLine("<size=13><b>TAPS (Flow/min)</b></size>");
-                if (_kegs.Count == 0) _sb.AppendLine("No Taps Found");
-                
-                foreach (var k in _kegs)
-                {
-                    string c = "white";
-                    if (k.Qty >= 20) c = "green";
-                    else if (k.Qty >= 11) c = "cyan";
-                    else if (k.Qty >= 5) c = "white";
-                    else c = "red";
-                    
-                    string qty = k.Qty > 0 ? k.Qty.ToString() : "EMPTY";
-                    
-                    // Add Color Dot (Bigger)
-                    string dot = "";
-                    if (!string.IsNullOrEmpty(k.Color)) {
-                        dot = "<size=18><color=" + k.Color + ">●</color></size> ";
-                    }
-
-                    string tapName = k.Name.Length>15 ? k.Name.Substring(0,14) : k.Name;
-                    if (k.Special) tapName = "<color=#FFA500>" + tapName + "</color>"; // event-special
-                    _sb.AppendLine(string.Format("{0}{1,-15} <color={2}>{3,5}</color> {4,5:F1}", dot, tapName, c, qty, k.FlowRate));
-                }
-                
-                _sb.AppendLine();
-                _sb.AppendLine("--------------------------");
-                _sb.AppendLine("<size=13><b>FOOD (Flow/min)</b></size>");
-                foreach (var f in _food)
-                {
-                     if (f.Name == "Unknown" || f.Qty <= 0) continue;
-                     
-                     // Translate known Spanish names if they slip through
-                     string dispName = GetItemName(f.ItemRef);
-                     if ((string.IsNullOrEmpty(dispName) || dispName == "Unknown") && !string.IsNullOrEmpty(f.Name)) {
-                         dispName = f.Name; 
-                     }
-                     string foodName = dispName.Length>20 ? dispName.Substring(0,19) : dispName;
-                     if (f.Special) foodName = "<color=#FFA500>" + foodName + "</color>"; // event-special
-                     _sb.AppendLine(string.Format("{0,-20} {1,5} {2,5:F1}", foodName, f.Qty, f.FlowRate));
-                }
-                _mainText.text = _sb.ToString();
-            } catch {
-                _mainText.text = "Error";
-            }
-        }
-        
-
-
-        private float _nextHalloweenCheckTime;
-        private bool _cachedHalloweenActive;
-        private bool IsHalloweenActive()
-        {
-            if (Time.unscaledTime < _nextHalloweenCheckTime) return _cachedHalloweenActive;
-            _nextHalloweenCheckTime = Time.unscaledTime + 10f;
-            _cachedHalloweenActive = FindObjectOfType<HalloweenEvent>() != null;
-            return _cachedHalloweenActive;
-        }
-
-        // Cached FieldInfo for ItemInstance.item per runtime type, to avoid walking the type
-        // hierarchy on every GetItemName / IsSpecialItem call (these run per tap and per food item
-        // each update cycle).
-        private static readonly Dictionary<Type, FieldInfo> _itemFieldCache = new Dictionary<Type, FieldInfo>();
-        private static FieldInfo _itemNameIdField;
-        private static FieldInfo _itemIdField;
-        private static FieldInfo GetCachedItemField(object itemInstance)
-        {
-            if (itemInstance == null) return null;
-            Type type = itemInstance.GetType();
-            FieldInfo field;
-            if (!_itemFieldCache.TryGetValue(type, out field))
+            try
             {
-                Type t = type;
-                while (t != null && field == null)
+                _sb.Length = 0;
+                _sb.Append("<size=13><b>TAPS (Flow/min)</b></size>\n");
+                if (_kegs.Count == 0)
                 {
-                    field = t.GetField("item", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                    t = t.BaseType;
+                    _sb.Append("No Taps Found\n");
                 }
-                _itemFieldCache[type] = field;
-            }
-            return field;
-        }
-
-        // The dispenser sprite-colour holder and the slot stack accessor, resolved once per runtime
-        // type like the item field above. Both sit inside the per-tap and per-food-slot loops of
-        // every scan, so leaving them uncached made them the most frequent reflection in the mod.
-        private static readonly Dictionary<Type, FieldInfo> _spriteColorFieldCache = new Dictionary<Type, FieldInfo>();
-        private static readonly Dictionary<Type, FieldInfo> _colorFieldCache = new Dictionary<Type, FieldInfo>();
-        private static readonly Dictionary<Type, FieldInfo> _stackFieldCache = new Dictionary<Type, FieldInfo>();
-        private static readonly Dictionary<Type, PropertyInfo> _stackPropCache = new Dictionary<Type, PropertyInfo>();
-
-        private static FieldInfo GetCachedField(Dictionary<Type, FieldInfo> cache, Type type, string name)
-        {
-            if (type == null) return null;
-            FieldInfo field;
-            if (!cache.TryGetValue(type, out field))
-            {
-                field = type.GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                cache[type] = field;
-            }
-            return field;
-        }
-
-        // Slots expose the stack as a field on some builds and a property on others, so resolve
-        // whichever exists once per type and reuse it.
-        private static int GetSlotStack(object slot, int fallback)
-        {
-            if (slot == null) return fallback;
-            Type type = slot.GetType();
-            try {
-                FieldInfo field = GetCachedField(_stackFieldCache, type, "stack");
-                if (field != null) return (int)field.GetValue(slot);
-
-                PropertyInfo prop;
-                if (!_stackPropCache.TryGetValue(type, out prop))
+                else
                 {
-                    prop = type.GetProperty("Stack", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                    _stackPropCache[type] = prop;
-                }
-                if (prop != null) return (int)prop.GetValue(slot, null);
-            } catch {}
-            return fallback;
-        }
+                    for (int i = 0; i < _kegs.Count; i++)
+                    {
+                        KegData k = _kegs[i];
+                        string c;
+                        if (k.Qty >= 20) c = "green";
+                        else if (k.Qty >= 11) c = "cyan";
+                        else if (k.Qty >= 5) c = "white";
+                        else c = "red";
 
-        // The dispenser tint as "#RRGGBB", or null when the game does not expose one.
-        private static string GetDispenserColorHex(DrinkDispenser dispenser)
-        {
-            if (dispenser == null) return null;
-            try {
-                FieldInfo spriteColorField = GetCachedField(_spriteColorFieldCache, dispenser.GetType(), "_spriteColor");
-                if (spriteColorField == null) return null;
-                object spriteColor = spriteColorField.GetValue(dispenser);
-                if (spriteColor == null) return null;
-
-                FieldInfo colorField = GetCachedField(_colorFieldCache, spriteColor.GetType(), "color");
-                if (colorField == null) return null;
-                return "#" + ColorUtility.ToHtmlStringRGB((Color)colorField.GetValue(spriteColor));
-            } catch {}
-            return null;
-        }
-
-        // An item is "special" while its event is active (halloween food during halloween).
-        private bool IsSpecialItem(object itemInstance)
-        {
-            if (itemInstance == null || !IsHalloweenActive()) return false;
-            try {
-                FieldInfo fItem = GetCachedItemField(itemInstance);
-                if (fItem == null) return false;
-                Food food = fItem.GetValue(itemInstance) as Food;
-                return food != null && food.halloweenFood;
-            } catch { return false; }
-        }
-
-        private string GetItemName(object itemInstance)
-        {
-            if (itemInstance == null) return "Unknown";
-            try {
-                FieldInfo fItem = GetCachedItemField(itemInstance);
-
-                if (fItem != null) {
-                    object itemObj = fItem.GetValue(itemInstance);
-                    if (itemObj != null) {
-                        
-                        // 1. Try Native Localization (nameId -> LocalisationSystem)
-                        try {
-                            if (_itemNameIdField == null) _itemNameIdField = typeof(Item).GetField("nameId", BindingFlags.Public | BindingFlags.Instance);
-                            FieldInfo fNameId = _itemNameIdField;
-                            if (fNameId != null) {
-                                string locKey = (string)fNameId.GetValue(itemObj);
-                                if (!string.IsNullOrEmpty(locKey)) {
-                                    string locName = LocalisationSystem.Get(locKey);
-                                    if (!string.IsNullOrEmpty(locName)) return locName;
-                                }
-                            }
-                            
-                            // 1b. Try ID-based keys (Items/item_name_{id})
-                            if (_itemIdField == null) _itemIdField = typeof(Item).GetField("id", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                            FieldInfo fId = _itemIdField;
-                            if (fId != null) {
-                                int idVal = (int)fId.GetValue(itemObj);
-                                string idKey = "Items/item_name_" + idVal;
-                                string idName = LocalisationSystem.Get(idKey);
-                                if (!string.IsNullOrEmpty(idName)) return idName;
-                            }
-                        } catch {}
-
-                        // 2. Fallback: Asset Name (English/Internal)
-                        PropertyInfo pName = itemObj.GetType().GetProperty("name"); 
-                        if (pName != null) {
-                             string name = (string)pName.GetValue(itemObj, null);
-                             if (!string.IsNullOrEmpty(name)) return name;
+                        if (!string.IsNullOrEmpty(k.ColorHex))
+                        {
+                            _sb.Append("<size=18><color=").Append(k.ColorHex).Append(">\u25CF</color></size> ");
                         }
+
+                        AppendPaddedName(_sb, k.Name, 14, 15, k.Special, k.TrendState);
+                        _sb.Append(" <color=").Append(c).Append('>');
+                        if (k.Qty > 0)
+                        {
+                            string qStr = k.Qty.ToString();
+                            for (int p = qStr.Length; p < 5; p++) _sb.Append(' ');
+                            _sb.Append(qStr);
+                        }
+                        else
+                        {
+                            _sb.Append("EMPTY");
+                        }
+                        _sb.Append("</color> ");
+                        string rateStr = k.FlowRate.ToString("F1");
+                        for (int p = rateStr.Length; p < 5; p++) _sb.Append(' ');
+                        _sb.Append(rateStr).Append('\n');
                     }
                 }
-            } catch {}
-            return "Unknown";
+
+                _sb.Append("\n--------------------------\n");
+                _sb.Append("<size=13><b>FOOD (Flow/min)</b></size>\n");
+
+                int shownFood = 0;
+                for (int i = 0; i < _food.Count; i++)
+                {
+                    FoodData f = _food[i];
+                    if (f.Qty <= 0 || f.Name == "Unknown") continue;
+                    shownFood++;
+
+                    AppendPaddedName(_sb, f.Name, 19, 20, f.Special, f.TrendState);
+                    _sb.Append(' ');
+                    string qStr = f.Qty.ToString();
+                    for (int p = qStr.Length; p < 5; p++) _sb.Append(' ');
+                    _sb.Append(qStr).Append(' ');
+                    string rateStr = f.FlowRate.ToString("F1");
+                    for (int p = rateStr.Length; p < 5; p++) _sb.Append(' ');
+                    _sb.Append(rateStr).Append('\n');
+                }
+                if (shownFood == 0)
+                {
+                    _sb.Append("No Food Stocked\n");
+                }
+
+                UITextUtil.SetTextIfChanged(_mainText, _sb, ref _lastText);
+            }
+            catch
+            {
+                UITextUtil.SetTextIfChanged(_mainText, "Error");
+            }
+        }
+
+        private string GetDispenserColorHex(DrinkDispenser dispenser)
+        {
+            if (dispenser == null || DispenserSpriteColorField == null) return "#FFFFFF";
+            try
+            {
+                object raw = DispenserSpriteColorField.GetValue(dispenser);
+                if (!(raw is SpriteColor)) return "#FFFFFF";
+                SpriteColor sc = (SpriteColor)raw;
+                Color32 c32 = sc.color;
+                int rgbKey = (c32.r << 16) | (c32.g << 8) | c32.b;
+                string hex;
+                if (!_colorHexCache.TryGetValue(rgbKey, out hex))
+                {
+                    hex = "#" + ColorUtility.ToHtmlStringRGB(sc.color);
+                    _colorHexCache[rgbKey] = hex;
+                }
+                return hex;
+            }
+            catch
+            {
+                return "#FFFFFF";
+            }
+        }
+
+        private static Item GetItemDef(ItemInstance instance)
+        {
+            if (instance == null || ItemInstanceItemField == null) return null;
+            try { return ItemInstanceItemField.GetValue(instance) as Item; } catch { return null; }
+        }
+
+        private string GetCachedItemName(Item itemObj, ItemInstance instance)
+        {
+            if (itemObj != null)
+            {
+                string cached;
+                if (_itemNameCache.TryGetValue(itemObj, out cached)) return cached;
+
+                string resolved = ResolveCleanItemName(itemObj, instance);
+                _itemNameCache[itemObj] = resolved;
+                return resolved;
+            }
+            return ResolveCleanItemName(null, instance);
+        }
+
+        private static string ResolveCleanItemName(Item itemObj, ItemInstance instance)
+        {
+            string name = null;
+            if (itemObj != null)
+            {
+                try
+                {
+                    if (!string.IsNullOrEmpty(itemObj.nameId))
+                    {
+                        name = LocalisationSystem.Get(itemObj.nameId);
+                    }
+                    if (string.IsNullOrEmpty(name) && ItemIdField != null)
+                    {
+                        int idVal = (int)ItemIdField.GetValue(itemObj);
+                        name = LocalisationSystem.Get("Items/item_name_" + idVal);
+                    }
+                }
+                catch { }
+
+                if (string.IsNullOrEmpty(name))
+                {
+                    name = itemObj.name;
+                }
+            }
+
+            if (string.IsNullOrEmpty(name) && instance != null)
+            {
+                string raw = instance.ToString();
+                if (!string.IsNullOrEmpty(raw))
+                {
+                    int dash = raw.IndexOf('-');
+                    name = dash >= 0 ? raw.Substring(dash + 1).Trim() : raw;
+                }
+            }
+
+            if (!string.IsNullOrEmpty(name))
+            {
+                int sep = name.LastIndexOf(" - ", StringComparison.Ordinal);
+                if (sep >= 0) name = name.Substring(sep + 3).Trim();
+                if (name.EndsWith("(Food)", StringComparison.Ordinal)) name = name.Substring(0, name.Length - 6).Trim();
+            }
+
+            return string.IsNullOrEmpty(name) ? "Unknown" : name;
         }
     }
-
 }

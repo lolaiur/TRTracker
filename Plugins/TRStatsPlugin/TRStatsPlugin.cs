@@ -3,12 +3,14 @@ using System.IO;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Text;
 using BepInEx;
 using BepInEx.Configuration;
 using HarmonyLib;
 using UnityEngine;
 using UnityEngine.UI;
 using UnityEngine.EventSystems;
+using UnityEngine.SceneManagement;
 using TRShared;
 
 namespace TRStats
@@ -20,13 +22,11 @@ namespace TRStats
         public static Plugin Instance;
         public static string LogPath;
 
-        // Configuration entries
         public static ConfigEntry<float> PlayerSpeedMultiplier;
         public static ConfigEntry<int> ExtraCustomerCapacity;
         public static ConfigEntry<float> PriceModifier;
         public static ConfigEntry<KeyCode> ToggleUIKey;
 
-        // New toggles
         public static ConfigEntry<bool> InfiniteCoal;
         public static ConfigEntry<bool> InfiniteMagicFuel;
         public static ConfigEntry<bool> InfiniteWater;
@@ -34,19 +34,16 @@ namespace TRStats
         public static ConfigEntry<int> ServeSpeedSeconds;
         public static ConfigEntry<float> CustomerSpeedMultiplier;
 
+        private static StatsManager _managerRef;
+
         void Awake()
         {
             Instance = this;
 
-            // Setup logging
-            string logDir = Path.Combine(Paths.GameRootPath, "ModLogs");
-            Directory.CreateDirectory(logDir);
-            LogPath = Path.Combine(logDir, "trstats_debug.txt");
-            try { File.Delete(LogPath); } catch { }
-            File.WriteAllText(LogPath, "TRStats 2.4.0\n");
-            Logger.LogInfo("TRStats 2.4.0");
+            LogPath = Path.Combine(Path.Combine(Paths.GameRootPath, "ModLogs"), "trstats_debug.txt");
+            ModLog.Init(LogPath, "TRStats " + PluginInfo.PLUGIN_VERSION);
+            Logger.LogInfo("TRStats " + PluginInfo.PLUGIN_VERSION);
 
-            // Initialize config
             PlayerSpeedMultiplier = Config.Bind("Player", "SpeedMultiplier", 1.0f,
                 new ConfigDescription("Player movement speed multiplier", new AcceptableValueRange<float>(0.5f, 5.0f)));
 
@@ -59,7 +56,6 @@ namespace TRStats
             ToggleUIKey = Config.Bind("UI", "ToggleKey", KeyCode.F4,
                 "Key to toggle the stats UI");
 
-            // New toggles
             InfiniteCoal = Config.Bind("Cheats", "InfiniteCoal", false,
                 "When enabled, coal and other regular fuel is never consumed (arcane machines follow InfiniteMagicFuel)");
 
@@ -77,15 +73,12 @@ namespace TRStats
                     new AcceptableValueRange<int>(1, 25)));
 
             CustomerSpeedMultiplier = Config.Bind("Customers", "SpeedMultiplier", 1.0f,
-                new ConfigDescription("Customer eat/order speed multiplier (lower = faster turnover, 0.1x to 3x).",
+                new ConfigDescription("Customer eat speed multiplier (lower = faster turnover, 0.1x to 3x).",
                     new AcceptableValueRange<float>(0.1f, 3.0f)));
 
-            // Initialize patch-specific config
             Patches.InitializeConfig(Config);
 
-            // Cheats are not persisted across sessions: force every cheat entry back to its neutral
-            // default on launch so a new save always loads vanilla (sliders at neutral, no overrides
-            // carried over from the previous session).
+            // Cheats do not persist across launches: every launch starts at true vanilla.
             PlayerSpeedMultiplier.Value = 1.0f;
             ExtraCustomerCapacity.Value = 0;
             PriceModifier.Value = 0f;
@@ -95,57 +88,80 @@ namespace TRStats
             ServeSpeedSeconds.Value = 2;
             CustomerSpeedMultiplier.Value = 1.0f;
             Patches.EmployeeWorkAvoidanceMultiplier.Value = 1.0f;
+            Patches.SyncCachedConfig();
 
-            // Cleanup old manager if exists
-            var old = FindObjectOfType<StatsManager>();
-            if (old) Destroy(old.gameObject);
+            StatsManager old = FindObjectOfType<StatsManager>();
+            if (old != null) Destroy(old.gameObject);
 
-            // Create manager
             GameObject go = new GameObject("TRStats_Manager");
-            GameObject.DontDestroyOnLoad(go);
-            go.AddComponent<StatsManager>();
+            DontDestroyOnLoad(go);
+            _managerRef = go.AddComponent<StatsManager>();
 
-            File.AppendAllText(LogPath, "Manager created\n");
+            LoadStatusBanner banner = new GameObject("TRStats_LoadMsg").AddComponent<LoadStatusBanner>();
+            banner.ModName = "TRStats";
+            banner.SlotIndex = 3;
+            DontDestroyOnLoad(banner.gameObject);
 
-            // Subscribe to scene loading
-            UnityEngine.SceneManagement.SceneManager.sceneLoaded += OnSceneLoaded;
+            SceneManager.sceneLoaded += OnSceneLoaded;
 
-            // Apply Harmony patches
-            try { new Harmony(PluginInfo.PLUGIN_GUID).PatchAll(); } catch (Exception ex) {
-                File.AppendAllText(LogPath, "Harmony error: " + ex.Message + "\n");
+            try
+            {
+                new Harmony(PluginInfo.PLUGIN_GUID).PatchAll();
+            }
+            catch (Exception ex)
+            {
+                ModLog.WriteLine(LogPath, "Harmony error: " + ex.Message);
             }
             Patches.LogPatchDiagnostics();
         }
 
-        void OnSceneLoaded(UnityEngine.SceneManagement.Scene scene, UnityEngine.SceneManagement.LoadSceneMode mode)
+        void OnDestroy()
         {
-            try {
-                File.AppendAllText(LogPath, "Scene loaded: " + scene.name + "\n");
-                var mgr = FindObjectOfType<StatsManager>();
-                if (mgr == null) {
-                    File.AppendAllText(LogPath, "Manager null, recreating\n");
+            SceneManager.sceneLoaded -= OnSceneLoaded;
+        }
+
+        void OnSceneLoaded(Scene scene, LoadSceneMode mode)
+        {
+            try
+            {
+                Patches.ClearSceneCaches();
+                StatsManager.OnSceneChanged();
+                if (_managerRef == null) _managerRef = FindObjectOfType<StatsManager>();
+                if (_managerRef == null)
+                {
                     GameObject go = new GameObject("TRStats_Manager");
-                    GameObject.DontDestroyOnLoad(go);
-                    go.AddComponent<StatsManager>();
-                } else {
-                    mgr.ForceRecreate();
+                    DontDestroyOnLoad(go);
+                    _managerRef = go.AddComponent<StatsManager>();
                 }
-            } catch (Exception ex) {
-                File.AppendAllText(LogPath, "SceneLoad Err: " + ex.Message + "\n");
+                else
+                {
+                    _managerRef.ForceRecreate();
+                }
+            }
+            catch (Exception ex)
+            {
+                ModLog.WriteErrorThrottled(LogPath, "sceneLoad", "SceneLoad Err: " + ex.Message, 10f);
             }
         }
     }
 
     public class StatsManager : MonoBehaviour
     {
+        private struct EmployeeVanillaAvoid
+        {
+            public float MinTime;
+            public float MaxTime;
+            public float RateMin;
+            public float RateMax;
+        }
+
         private GameObject _uiObj;
         private RectTransform _panelRT;
         private GameObject _contentObj;
         private bool _showUI = true;
-        private float _expandedHeight = 550f;
-        private float _collapsedHeight = 35f;
+        private const float ExpandedHeight = 560f;
+        private const float CollapsedHeight = 34f;
 
-        // UI Elements
         private Text _speedText;
         private Slider _speedSlider;
         private Text _capacityText;
@@ -158,41 +174,180 @@ namespace TRStats
         private Slider _serveSpeedSlider;
         private Text _custSpeedText;
         private Slider _custSpeedSlider;
-        private float _nextCustomerSpeedTime;
         private Toggle _infiniteCoalToggle;
         private Toggle _infiniteWaterToggle;
         private Toggle _infiniteMagicFuelToggle;
         private InputField _spawnQtyInput;
         private Text _spawnStatusText;
+        private Text _actionStatusText;
         private Text _infoText;
-        private Coroutine _loopCoroutine;
-        private float _infoUpdateInterval = 2f;
-        // Serve speed is an absolute override (timeTakingDrink = seconds), so "neutral" is not a
-        // no-op. Track whether the user has engaged it and remember each barworker's original timing
-        // so Reset can restore true vanilla instead of forcing an arbitrary value.
-        private bool _serveSpeedEngaged;
-        private readonly Dictionary<Barworker, float> _originalServeTaking = new Dictionary<Barworker, float>();
-        private readonly Dictionary<Barworker, float> _originalServeAfter = new Dictionary<Barworker, float>();
-        private float _nextServeSpeedTime;
-        private float _loggedServeSeconds = -1f;
-        private int _loggedServeCount = -1;
-        private readonly List<Barworker> _destroyedBarworkers = new List<Barworker>();
 
-        void Start()
+        private Coroutine _loopCoroutine;
+        private const float InfoUpdateInterval = 2f;
+        private readonly StringBuilder _infoSb = new StringBuilder(128);
+        private string _lastInfoText;
+
+        // Tracked via Harmony hooks (zero periodic FindObjectsOfType scans!).
+        private static bool _serveSpeedEngaged;
+        private static float _appliedCustomerSpeed = 1.0f;
+        private static readonly HashSet<Barworker> _liveBarworkers = new HashSet<Barworker>();
+        private static readonly Dictionary<Barworker, float> _originalServeTaking = new Dictionary<Barworker, float>();
+        private static readonly Dictionary<Barworker, float> _originalServeAfter = new Dictionary<Barworker, float>();
+
+        private static readonly HashSet<Employee> _liveEmployees = new HashSet<Employee>();
+        private static readonly Dictionary<Employee, EmployeeVanillaAvoid> _originalEmployeeAvoid = new Dictionary<Employee, EmployeeVanillaAvoid>();
+        private static readonly List<Barworker> _deadBarworkers = new List<Barworker>(4);
+        private static readonly List<Employee> _deadEmployees = new List<Employee>(8);
+
+        // Cached reflection members for crop & animal actions (resolved once, never inside loops).
+        private static PropertyInfo _cropSetterCropProp;
+        private static bool _cropSetterPropResolved;
+        private static readonly FieldInfo GrowableStateField =
+            typeof(Growable).GetField("_currentGrowState", BindingFlags.NonPublic | BindingFlags.Instance);
+        private static readonly FieldInfo FeederLevelField =
+            typeof(AnimalFeeder).GetField("_level", BindingFlags.NonPublic | BindingFlags.Instance);
+        private static readonly FieldInfo ItemIdField =
+            typeof(Item).GetField("id", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+
+        private const int MaxSpawnQuantity = 999;
+        private const int DefaultSpawnQuantity = 10;
+        private static Fuel _magicFuel;
+        private static readonly Dictionary<Type, MethodInfo> _itemInstanceFactories = new Dictionary<Type, MethodInfo>();
+
+        public static void OnSceneChanged()
         {
-            try {
-                File.AppendAllText(Plugin.LogPath, "StatsManager Start\n");
-                CreateUI();
-                EnsureGameLoop();
-            } catch (Exception ex) {
-                File.AppendAllText(Plugin.LogPath, "Start error: " + ex.Message + "\n");
+            PruneDeadBarworkers();
+            PruneDeadEmployees();
+        }
+
+        public static void RegisterBarworker(Barworker bw)
+        {
+            if (bw == null) return;
+            _liveBarworkers.Add(bw);
+            CaptureVanillaServe(bw);
+            if (_serveSpeedEngaged)
+            {
+                ApplyServeToOne(bw, (float)Plugin.ServeSpeedSeconds.Value);
             }
         }
 
-        void OnEnable()
+        public static void UnregisterBarworker(Barworker bw)
         {
-            EnsureGameLoop();
+            if (bw == null) return;
+            _liveBarworkers.Remove(bw);
+            _originalServeTaking.Remove(bw);
+            _originalServeAfter.Remove(bw);
         }
+
+        public static void RegisterEmployee(Employee emp)
+        {
+            if (emp == null) return;
+            _liveEmployees.Add(emp);
+            CaptureVanillaEmployee(emp);
+            float mult = Patches.WorkAvoidanceValue;
+            if (Mathf.Abs(mult - 1.0f) > 0.01f)
+            {
+                ApplyWorkAvoidToOne(emp, mult);
+            }
+        }
+
+        public static void UnregisterEmployee(Employee emp)
+        {
+            if (emp == null) return;
+            _liveEmployees.Remove(emp);
+            _originalEmployeeAvoid.Remove(emp);
+        }
+
+        private static void CaptureVanillaServe(Barworker bw)
+        {
+            if (bw == null || _originalServeTaking.ContainsKey(bw)) return;
+            _originalServeTaking[bw] = bw.timeTakingDrink;
+            _originalServeAfter[bw] = bw.timeAfterServe;
+        }
+
+        private static void ApplyServeToOne(Barworker bw, float seconds)
+        {
+            if (bw == null) return;
+            try
+            {
+                CaptureVanillaServe(bw);
+                bw.timeTakingDrink = seconds;
+                bw.timeAfterServe = seconds * 0.25f;
+            }
+            catch { }
+        }
+
+        private static void CaptureVanillaEmployee(Employee emp)
+        {
+            if (emp == null || _originalEmployeeAvoid.ContainsKey(emp)) return;
+            EmployeeVanillaAvoid vanilla;
+            vanilla.MinTime = emp.avoidWorkMinTime;
+            vanilla.MaxTime = emp.avoidWorkMaxTime;
+            vanilla.RateMin = emp.avoidWorkRateMin;
+            vanilla.RateMax = emp.avoidWorkRateMax;
+            _originalEmployeeAvoid[emp] = vanilla;
+        }
+
+        private static void ApplyWorkAvoidToOne(Employee emp, float mult)
+        {
+            if (emp == null) return;
+            try
+            {
+                CaptureVanillaEmployee(emp);
+                EmployeeVanillaAvoid v = _originalEmployeeAvoid[emp];
+                emp.avoidWorkMinTime = v.MinTime * mult;
+                emp.avoidWorkMaxTime = v.MaxTime * mult;
+                emp.avoidWorkRateMin = v.RateMin * mult;
+                emp.avoidWorkRateMax = v.RateMax * mult;
+            }
+            catch { }
+        }
+
+        private static void PruneDeadBarworkers()
+        {
+            _deadBarworkers.Clear();
+            foreach (Barworker bw in _liveBarworkers)
+            {
+                if (bw == null) _deadBarworkers.Add(bw);
+            }
+            for (int i = 0; i < _deadBarworkers.Count; i++)
+            {
+                Barworker dead = _deadBarworkers[i];
+                _liveBarworkers.Remove(dead);
+                _originalServeTaking.Remove(dead);
+                _originalServeAfter.Remove(dead);
+            }
+        }
+
+        private static void PruneDeadEmployees()
+        {
+            _deadEmployees.Clear();
+            foreach (Employee emp in _liveEmployees)
+            {
+                if (emp == null) _deadEmployees.Add(emp);
+            }
+            for (int i = 0; i < _deadEmployees.Count; i++)
+            {
+                Employee dead = _deadEmployees[i];
+                _liveEmployees.Remove(dead);
+                _originalEmployeeAvoid.Remove(dead);
+            }
+        }
+
+        void Start()
+        {
+            try
+            {
+                CreateUI();
+                EnsureGameLoop();
+            }
+            catch (Exception ex)
+            {
+                ModLog.WriteErrorThrottled(Plugin.LogPath, "start", "Start error: " + ex.Message, 30f);
+            }
+        }
+
+        void OnEnable() { EnsureGameLoop(); }
 
         void OnDisable()
         {
@@ -205,12 +360,12 @@ namespace TRStats
 
         public void ForceRecreate()
         {
-            try {
+            try
+            {
                 if (_uiObj == null) CreateUI();
                 EnsureGameLoop();
-                // Serve speed is re-applied by the game loop only once the user engages it, so a fresh
-                // scene load stays vanilla instead of forcing the saved slider value onto barworkers.
-            } catch { }
+            }
+            catch { }
         }
 
         void EnsureGameLoop()
@@ -226,13 +381,19 @@ namespace TRStats
             if (Input.GetKeyDown(Plugin.ToggleUIKey.Value))
             {
                 _showUI = !_showUI;
-                if (_uiObj != null) _uiObj.SetActive(_showUI);
+                if (_uiObj != null)
+                {
+                    _uiObj.SetActive(_showUI);
+                    if (_showUI) UpdateInfoText();
+                }
             }
         }
 
+        // Only refreshes the small status readout while the F4 panel is visible.
+        // Customer speed, serve speed, and employee work avoidance are all event-driven via Harmony.
         IEnumerator GameLoop()
         {
-            WaitForSecondsRealtime wait = new WaitForSecondsRealtime(_infoUpdateInterval);
+            WaitForSecondsRealtime wait = new WaitForSecondsRealtime(InfoUpdateInterval);
             while (true)
             {
                 if (_uiObj == null) CreateUI();
@@ -240,8 +401,6 @@ namespace TRStats
                 {
                     UpdateInfoText();
                 }
-                ApplyCustomerSpeed();
-                if (_serveSpeedEngaged) ApplyServeSpeed();
                 yield return wait;
             }
         }
@@ -249,42 +408,68 @@ namespace TRStats
         void UpdateInfoText()
         {
             if (_infoText == null) return;
-            try {
-                string info = "";
-                PlayerController player = PlayerController.GetPlayer(1);
+            try
+            {
+                _infoSb.Length = 0;
+                PlayerController player = FindLocalPlayer();
                 if (player != null)
                 {
-                    info = "Speed: " + player.speed.ToString("F2") + "  ";
+                    _infoSb.Append("Speed: ").Append(player.speed.ToString("F2")).Append("  ");
                 }
 
-                try {
+                try
+                {
                     ReputationInfo repInfo = ReputationDBAccessor.GetReputation(TavernReputation.GetMilestoneMaster());
                     if (repInfo != null)
                     {
-                        info += "Capacity: " + repInfo.customersCapacity;
+                        int baseCap = repInfo.customersCapacity;
+                        int extra = Patches.ExtraCustomerCapacityValue;
+                        _infoSb.Append("Capacity: ").Append(baseCap);
+                        if (extra != 0)
+                        {
+                            _infoSb.Append(" (").Append(extra > 0 ? "+" : "").Append(extra).Append(')');
+                        }
                     }
-                } catch { }
+                }
+                catch { }
 
-                _infoText.text = info;
-            } catch { }
+                UITextUtil.SetTextIfChanged(_infoText, _infoSb, ref _lastInfoText);
+            }
+            catch { }
+        }
+
+        private static PlayerController FindLocalPlayer()
+        {
+            for (int i = 1; i <= 4; i++)
+            {
+                try
+                {
+                    PlayerController p = PlayerController.GetPlayer(i);
+                    if (p != null) return p;
+                }
+                catch { }
+            }
+            return null;
         }
 
         void CreateUI()
         {
-            try {
+            try
+            {
                 if (_uiObj != null) return;
 
-                // Ensure EventSystem exists
                 if (FindObjectOfType<EventSystem>() == null)
                 {
                     GameObject es = new GameObject("TRStats_EventSystem");
                     es.AddComponent<EventSystem>();
                     es.AddComponent<StandaloneInputModule>();
-                    GameObject.DontDestroyOnLoad(es);
+                    DontDestroyOnLoad(es);
                 }
 
+                Font uiFont = UIFontUtil.GetUIFont();
+
                 _uiObj = new GameObject("TRStatsCanvas");
-                GameObject.DontDestroyOnLoad(_uiObj);
+                DontDestroyOnLoad(_uiObj);
 
                 Canvas c = _uiObj.AddComponent<Canvas>();
                 c.renderMode = RenderMode.ScreenSpaceOverlay;
@@ -305,23 +490,20 @@ namespace TRStats
                 border.raycastTarget = false;
 
                 _panelRT = panel.GetComponent<RectTransform>();
-                if (_panelRT == null) _panelRT = panel.AddComponent<RectTransform>();
-
                 _panelRT.anchorMin = new Vector2(1, 1);
                 _panelRT.anchorMax = new Vector2(1, 1);
                 _panelRT.pivot = new Vector2(1, 1);
                 _panelRT.anchoredPosition = new Vector2(-20, -20);
-                _panelRT.sizeDelta = new Vector2(380, _expandedHeight);
+                _panelRT.sizeDelta = new Vector2(380, ExpandedHeight);
 
                 // Background
                 GameObject bg = new GameObject("Background");
                 bg.transform.SetParent(panel.transform, false);
                 Image bgImg = bg.AddComponent<Image>();
-                bgImg.color = new Color(0.1f, 0.08f, 0.05f, 0.95f);
+                bgImg.color = new Color(0.1f, 0.08f, 0.05f, 0.96f);
                 bgImg.raycastTarget = true;
                 bg.AddComponent<WindowPointerFocus>();
                 RectTransform bgRT = bg.GetComponent<RectTransform>();
-                if (bgRT == null) bgRT = bg.AddComponent<RectTransform>();
                 bgRT.anchorMin = Vector2.zero;
                 bgRT.anchorMax = Vector2.one;
                 bgRT.offsetMin = new Vector2(3, 3);
@@ -333,30 +515,26 @@ namespace TRStats
                 Image hImg = header.AddComponent<Image>();
                 hImg.color = new Color(0.2f, 0.12f, 0.05f);
                 RectTransform headerRT = header.GetComponent<RectTransform>();
-                if (headerRT == null) headerRT = header.AddComponent<RectTransform>();
                 headerRT.anchorMin = new Vector2(0, 1);
                 headerRT.anchorMax = new Vector2(1, 1);
                 headerRT.pivot = new Vector2(0.5f, 1);
                 headerRT.anchoredPosition = Vector2.zero;
                 headerRT.sizeDelta = new Vector2(0, 30);
 
-                // Header Title
                 GameObject hTitle = new GameObject("Title");
                 hTitle.transform.SetParent(header.transform, false);
                 Text ht = hTitle.AddComponent<Text>();
-                ht.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
-                ht.text = "TR CHEATS 2.4.0 (F4)";
+                if (uiFont != null) ht.font = uiFont;
+                ht.text = "TR CHEATS " + PluginInfo.PLUGIN_VERSION + " (F4)";
                 ht.alignment = TextAnchor.MiddleCenter;
                 ht.color = new Color(1f, 0.8f, 0.4f);
                 ht.fontSize = 14;
                 ht.raycastTarget = false;
                 RectTransform htRT = hTitle.GetComponent<RectTransform>();
-                if (htRT == null) htRT = hTitle.AddComponent<RectTransform>();
                 htRT.anchorMin = Vector2.zero;
                 htRT.anchorMax = Vector2.one;
                 htRT.sizeDelta = Vector2.zero;
 
-                // Drag handler
                 WindowDragger drag = header.AddComponent<WindowDragger>();
                 drag.TargetRect = _panelRT;
 
@@ -374,10 +552,12 @@ namespace TRStats
 
                 Button collapseButton = collapseBtn.AddComponent<Button>();
                 collapseButton.targetGraphic = collapseBtnImg;
+                UIStyleUtil.ApplyButtonColors(collapseButton, collapseBtnImg.color);
+
                 GameObject collapseLabelObj = new GameObject("Label");
                 collapseLabelObj.transform.SetParent(collapseBtn.transform, false);
                 Text collapseLabel = collapseLabelObj.AddComponent<Text>();
-                collapseLabel.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+                if (uiFont != null) collapseLabel.font = uiFont;
                 collapseLabel.text = "-";
                 collapseLabel.alignment = TextAnchor.MiddleCenter;
                 collapseLabel.color = Color.white;
@@ -388,10 +568,11 @@ namespace TRStats
                 collapseLabelRT.anchorMax = Vector2.one;
                 collapseLabelRT.offsetMin = Vector2.zero;
                 collapseLabelRT.offsetMax = Vector2.zero;
+
                 CollapseHandler ch = collapseBtn.AddComponent<CollapseHandler>();
                 ch.PanelRect = _panelRT;
-                ch.ExpandedHeight = _expandedHeight;
-                ch.CollapsedHeight = _collapsedHeight;
+                ch.ExpandedHeight = ExpandedHeight;
+                ch.CollapsedHeight = CollapsedHeight;
                 ch.Label = collapseLabel;
                 collapseButton.onClick.AddListener(ch.OnToggle);
 
@@ -399,59 +580,65 @@ namespace TRStats
                 GameObject scrollObj = new GameObject("Scroll View");
                 scrollObj.transform.SetParent(bg.transform, false);
                 RectTransform scrollRT = scrollObj.AddComponent<RectTransform>();
-                scrollRT.anchorMin = Vector2.zero; scrollRT.anchorMax = Vector2.one;
-                scrollRT.offsetMin = new Vector2(5, 25);
-                scrollRT.offsetMax = new Vector2(-20, -35); // Margin for scrollbar
-                
+                scrollRT.anchorMin = Vector2.zero;
+                scrollRT.anchorMax = Vector2.one;
+                scrollRT.offsetMin = new Vector2(4, 22);
+                scrollRT.offsetMax = new Vector2(-20, -34);
+
                 ScrollRect sr = scrollObj.AddComponent<ScrollRect>();
-                sr.horizontal = false; sr.vertical = true;
-                sr.scrollSensitivity = 25f; sr.movementType = ScrollRect.MovementType.Elastic;
+                sr.horizontal = false;
+                sr.vertical = true;
+                sr.scrollSensitivity = 25f;
+                sr.movementType = ScrollRect.MovementType.Elastic;
                 sr.verticalScrollbarVisibility = ScrollRect.ScrollbarVisibility.AutoHide;
 
-                // Viewport
                 GameObject viewport = new GameObject("Viewport");
                 viewport.transform.SetParent(scrollObj.transform, false);
                 viewport.AddComponent<WindowPointerFocus>();
                 RectTransform viewRT = viewport.AddComponent<RectTransform>();
-                viewRT.anchorMin = Vector2.zero; viewRT.anchorMax = Vector2.one;
-                viewRT.sizeDelta = Vector2.zero;
-                viewRT.offsetMin = Vector2.zero; viewRT.offsetMax = Vector2.zero;
+                viewRT.anchorMin = Vector2.zero;
+                viewRT.anchorMax = Vector2.one;
+                viewRT.offsetMin = Vector2.zero;
+                viewRT.offsetMax = Vector2.zero;
                 viewport.AddComponent<RectMask2D>();
                 Image vImg = viewport.AddComponent<Image>();
-                vImg.color = new Color(0, 0, 0, 0); // Transparent raycast target for scrolling
+                vImg.color = new Color(0, 0, 0, 0);
                 vImg.raycastTarget = true;
                 sr.viewport = viewRT;
 
-                // Content area (will be hidden when collapsed)
                 _contentObj = new GameObject("Content");
                 _contentObj.transform.SetParent(viewport.transform, false);
                 RectTransform contentRT = _contentObj.AddComponent<RectTransform>();
                 contentRT.anchorMin = new Vector2(0, 1);
                 contentRT.anchorMax = new Vector2(1, 1);
                 contentRT.pivot = new Vector2(0, 1);
-                contentRT.sizeDelta = new Vector2(0, 0);
-                contentRT.offsetMin = Vector2.zero; contentRT.offsetMax = Vector2.zero;
+                contentRT.sizeDelta = Vector2.zero;
                 sr.content = contentRT;
-                
+
                 ContentSizeFitter csf = _contentObj.AddComponent<ContentSizeFitter>();
                 csf.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
                 VerticalLayoutGroup vlg = _contentObj.AddComponent<VerticalLayoutGroup>();
-                vlg.childControlHeight = true; vlg.childControlWidth = true;
-                vlg.childForceExpandHeight = false; vlg.childForceExpandWidth = true;
+                vlg.padding = new RectOffset(6, 6, 4, 8);
+                vlg.spacing = 4;
+                vlg.childControlHeight = true;
+                vlg.childControlWidth = true;
+                vlg.childForceExpandHeight = false;
+                vlg.childForceExpandWidth = true;
 
                 // --- SCROLLBAR ---
                 GameObject scrollbarObj = new GameObject("Scrollbar Vertical");
                 scrollbarObj.transform.SetParent(bg.transform, false);
                 RectTransform sbRT = scrollbarObj.AddComponent<RectTransform>();
-                sbRT.anchorMin = new Vector2(1, 0); sbRT.anchorMax = new Vector2(1, 1);
+                sbRT.anchorMin = new Vector2(1, 0);
+                sbRT.anchorMax = new Vector2(1, 1);
                 sbRT.pivot = new Vector2(1, 1);
-                sbRT.anchoredPosition = new Vector2(-2, -35); 
-                sbRT.sizeDelta = new Vector2(15, -60);
-                
+                sbRT.anchoredPosition = new Vector2(-3, -34);
+                sbRT.sizeDelta = new Vector2(14, -56);
+
                 Image sbBgImg = scrollbarObj.AddComponent<Image>();
                 sbBgImg.color = new Color(0.1f, 0.1f, 0.1f, 0.5f);
                 sbBgImg.raycastTarget = false;
-                
+
                 Scrollbar sb = scrollbarObj.AddComponent<Scrollbar>();
                 sb.direction = Scrollbar.Direction.BottomToTop;
                 sr.verticalScrollbar = sb;
@@ -459,102 +646,106 @@ namespace TRStats
                 GameObject slidingArea = new GameObject("Sliding Area");
                 slidingArea.transform.SetParent(scrollbarObj.transform, false);
                 RectTransform slideRT = slidingArea.AddComponent<RectTransform>();
-                slideRT.anchorMin = Vector2.zero; slideRT.anchorMax = Vector2.one;
-                slideRT.sizeDelta = Vector2.zero;
-                slideRT.offsetMin = Vector2.zero; slideRT.offsetMax = Vector2.zero;
+                slideRT.anchorMin = Vector2.zero;
+                slideRT.anchorMax = Vector2.one;
+                slideRT.offsetMin = Vector2.zero;
+                slideRT.offsetMax = Vector2.zero;
 
                 GameObject handle = new GameObject("Handle");
                 handle.transform.SetParent(slidingArea.transform, false);
                 RectTransform handleRT = handle.AddComponent<RectTransform>();
-                handleRT.sizeDelta = Vector2.zero;
-                handleRT.offsetMin = Vector2.zero; handleRT.offsetMax = Vector2.zero;
+                handleRT.offsetMin = Vector2.zero;
+                handleRT.offsetMax = Vector2.zero;
                 Image handleImg = handle.AddComponent<Image>();
-                handleImg.color = new Color(0.4f, 0.4f, 0.4f, 0.8f);
+                handleImg.color = new Color(0.45f, 0.35f, 0.25f, 0.85f);
                 sb.handleRect = handleRT;
                 sb.targetGraphic = handleImg;
 
-                ch.ContentObj = scrollObj;
-
-                float yPos = 0;
-
                 // === PLAYER SECTION ===
-                yPos = CreateSectionHeader(_contentObj.transform, "PLAYER", yPos);
-                yPos = CreateSliderRow(_contentObj.transform, "Speed Multiplier:", 0.5f, 5f, Plugin.PlayerSpeedMultiplier.Value, yPos, out _speedText, out _speedSlider);
+                CreateSectionHeader(_contentObj.transform, uiFont, "PLAYER");
+                CreateSliderRow(_contentObj.transform, uiFont, "Speed Multiplier:", 0.5f, 5f, Plugin.PlayerSpeedMultiplier.Value,
+                    Plugin.PlayerSpeedMultiplier.Value.ToString("F2") + "x", out _speedText, out _speedSlider);
                 _speedSlider.onValueChanged.AddListener(delegate { OnSpeedChanged(); });
 
                 // === TAVERN SECTION ===
-                yPos -= 5;
-                yPos = CreateSectionHeader(_contentObj.transform, "TAVERN", yPos);
-                yPos = CreateSliderRow(_contentObj.transform, "Extra Capacity:", -50, 100, Plugin.ExtraCustomerCapacity.Value, yPos, out _capacityText, out _capacitySlider);
+                CreateSectionHeader(_contentObj.transform, uiFont, "TAVERN");
+                CreateSliderRow(_contentObj.transform, uiFont, "Extra Capacity:", -50, 100, Plugin.ExtraCustomerCapacity.Value,
+                    FormatSignedInt(Plugin.ExtraCustomerCapacity.Value), out _capacityText, out _capacitySlider);
                 _capacitySlider.wholeNumbers = true;
                 _capacitySlider.onValueChanged.AddListener(delegate { OnCapacityChanged(); });
 
-                yPos = CreateSliderRow(_contentObj.transform, "Price Modifier %:", -50, 100, Plugin.PriceModifier.Value, yPos, out _priceText, out _priceSlider);
+                CreateSliderRow(_contentObj.transform, uiFont, "Price Modifier %:", -50, 100, Plugin.PriceModifier.Value,
+                    FormatSignedPercent(Plugin.PriceModifier.Value), out _priceText, out _priceSlider);
                 _priceSlider.onValueChanged.AddListener(delegate { OnPriceChanged(); });
 
                 // === EMPLOYEES SECTION ===
-                yPos -= 5;
-                yPos = CreateSectionHeader(_contentObj.transform, "EMPLOYEES", yPos);
-                yPos = CreateSliderRow(_contentObj.transform, "Work Avoidance:", 0.1f, 3f, Patches.EmployeeWorkAvoidanceMultiplier.Value, yPos, out _workAvoidText, out _workAvoidSlider);
+                CreateSectionHeader(_contentObj.transform, uiFont, "EMPLOYEES");
+                CreateSliderRow(_contentObj.transform, uiFont, "Work Avoidance:", 0.1f, 3f, Patches.EmployeeWorkAvoidanceMultiplier.Value,
+                    Patches.EmployeeWorkAvoidanceMultiplier.Value.ToString("F1") + "x", out _workAvoidText, out _workAvoidSlider);
                 _workAvoidSlider.onValueChanged.AddListener(delegate { OnWorkAvoidChanged(); });
 
                 // === BAR SECTION ===
-                yPos -= 5;
-                yPos = CreateSectionHeader(_contentObj.transform, "BAR", yPos);
-                yPos = CreateSliderRow(_contentObj.transform, "Serve Speed (s):", 1f, 25f, Plugin.ServeSpeedSeconds.Value, yPos, out _serveSpeedText, out _serveSpeedSlider);
+                CreateSectionHeader(_contentObj.transform, uiFont, "BAR");
+                CreateSliderRow(_contentObj.transform, uiFont, "Serve Speed (s):", 1f, 25f, Plugin.ServeSpeedSeconds.Value,
+                    Plugin.ServeSpeedSeconds.Value + "s", out _serveSpeedText, out _serveSpeedSlider);
                 _serveSpeedSlider.wholeNumbers = true;
                 _serveSpeedSlider.onValueChanged.AddListener(delegate { OnServeSpeedChanged(); });
 
-                yPos = CreateSliderRow(_contentObj.transform, "Customer Speed:", 0.1f, 3f, Plugin.CustomerSpeedMultiplier.Value, yPos, out _custSpeedText, out _custSpeedSlider);
+                CreateSliderRow(_contentObj.transform, uiFont, "Customer Speed:", 0.1f, 3f, Plugin.CustomerSpeedMultiplier.Value,
+                    Plugin.CustomerSpeedMultiplier.Value.ToString("F1") + "x", out _custSpeedText, out _custSpeedSlider);
                 _custSpeedSlider.onValueChanged.AddListener(delegate { OnCustomerSpeedChanged(); });
 
                 // === CHEATS SECTION ===
-                yPos -= 5;
-                yPos = CreateSectionHeader(_contentObj.transform, "CHEATS", yPos);
-                yPos = CreateToggleRow(_contentObj.transform, "Infinite Coal/Fuel", Plugin.InfiniteCoal.Value, yPos, out _infiniteCoalToggle);
-                _infiniteCoalToggle.onValueChanged.AddListener(delegate { Plugin.InfiniteCoal.Value = _infiniteCoalToggle.isOn; });
+                CreateSectionHeader(_contentObj.transform, uiFont, "CHEATS");
+                CreateToggleRow(_contentObj.transform, uiFont, "Infinite Coal/Fuel", Plugin.InfiniteCoal.Value, out _infiniteCoalToggle);
+                _infiniteCoalToggle.onValueChanged.AddListener(delegate
+                {
+                    Plugin.InfiniteCoal.Value = _infiniteCoalToggle.isOn;
+                    Patches.InfiniteCoalActive = _infiniteCoalToggle.isOn;
+                });
 
-                yPos = CreateToggleRow(_contentObj.transform, "Infinite Water Bucket", Plugin.InfiniteWater.Value, yPos, out _infiniteWaterToggle);
-                _infiniteWaterToggle.onValueChanged.AddListener(delegate { Plugin.InfiniteWater.Value = _infiniteWaterToggle.isOn; });
+                CreateToggleRow(_contentObj.transform, uiFont, "Infinite Water Bucket", Plugin.InfiniteWater.Value, out _infiniteWaterToggle);
+                _infiniteWaterToggle.onValueChanged.AddListener(delegate
+                {
+                    Plugin.InfiniteWater.Value = _infiniteWaterToggle.isOn;
+                    Patches.InfiniteWaterActive = _infiniteWaterToggle.isOn;
+                });
 
-                yPos = CreateToggleRow(_contentObj.transform, "Infinite Magic Fuel", Plugin.InfiniteMagicFuel.Value, yPos, out _infiniteMagicFuelToggle);
-                _infiniteMagicFuelToggle.onValueChanged.AddListener(delegate { Plugin.InfiniteMagicFuel.Value = _infiniteMagicFuelToggle.isOn; });
+                CreateToggleRow(_contentObj.transform, uiFont, "Infinite Magic Fuel", Plugin.InfiniteMagicFuel.Value, out _infiniteMagicFuelToggle);
+                _infiniteMagicFuelToggle.onValueChanged.AddListener(delegate
+                {
+                    Plugin.InfiniteMagicFuel.Value = _infiniteMagicFuelToggle.isOn;
+                    Patches.InfiniteMagicFuelActive = _infiniteMagicFuelToggle.isOn;
+                });
 
-                yPos = CreateSpawnRow(_contentObj.transform, "Spawn Magic Fuel", yPos, out _spawnQtyInput, delegate { SpawnMagicFuel(); });
-                yPos = CreateStatusLine(_contentObj.transform, "Drops at your feet, up to " + MaxSpawnQuantity + " per click.", yPos, out _spawnStatusText);
+                CreateSpawnRow(_contentObj.transform, uiFont, "Spawn Magic Fuel", out _spawnQtyInput, delegate { SpawnMagicFuel(); });
+                CreateStatusLine(_contentObj.transform, uiFont, "Drops at your feet, up to " + MaxSpawnQuantity + " per click.", out _spawnStatusText);
 
                 // === ACTION BUTTONS ===
-                yPos -= 10;
-                yPos = CreateButton(_contentObj.transform, "Water All Crops", yPos, delegate { WaterAllCrops(); });
-                yPos = CreateButton(_contentObj.transform, "Insta-Grow All Crops", yPos, delegate { InstaGrowAllCrops(); });
-                yPos = CreateButton(_contentObj.transform, "Care for Animals", yPos, delegate { CareForAnimals(); });
+                CreateSectionHeader(_contentObj.transform, uiFont, "ACTIONS");
+                CreateButton(_contentObj.transform, uiFont, "Water All Crops", delegate { WaterAllCrops(); });
+                CreateButton(_contentObj.transform, uiFont, "Insta-Grow All Crops", delegate { InstaGrowAllCrops(); });
+                CreateButton(_contentObj.transform, uiFont, "Care for Animals", delegate { CareForAnimals(); });
+                CreateButton(_contentObj.transform, uiFont, "Apply Speed", delegate { ApplyChanges(); });
+                CreateButton(_contentObj.transform, uiFont, "Reset to Defaults", delegate { ResetToDefaults(); });
 
-                yPos -= 5;
-                yPos = CreateButton(_contentObj.transform, "Apply Speed", yPos, delegate { ApplyChanges(); });
-                yPos = CreateButton(_contentObj.transform, "Reset to Defaults", yPos, delegate { ResetToDefaults(); });
+                CreateStatusLine(_contentObj.transform, uiFont, "", out _actionStatusText);
 
                 // Info Text at bottom
-                yPos -= 5;
                 GameObject infoObj = new GameObject("InfoText");
                 infoObj.transform.SetParent(_contentObj.transform, false);
                 LayoutElement infoLayout = infoObj.AddComponent<LayoutElement>();
-                infoLayout.minHeight = 90;
+                infoLayout.minHeight = 24;
                 _infoText = infoObj.AddComponent<Text>();
-                _infoText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+                if (uiFont != null) _infoText.font = uiFont;
                 _infoText.text = "Loading...";
-                _infoText.color = new Color(0.6f, 0.6f, 0.6f);
+                _infoText.color = new Color(0.65f, 0.65f, 0.65f);
                 _infoText.fontSize = 11;
                 _infoText.alignment = TextAnchor.UpperLeft;
                 _infoText.horizontalOverflow = HorizontalWrapMode.Wrap;
                 _infoText.verticalOverflow = VerticalWrapMode.Overflow;
                 ContentSizeFitter infoFitter = infoObj.AddComponent<ContentSizeFitter>();
                 infoFitter.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
-                RectTransform infoRT = infoObj.GetComponent<RectTransform>();
-                infoRT.anchorMin = new Vector2(0, 1);
-                infoRT.anchorMax = new Vector2(1, 1);
-                infoRT.pivot = new Vector2(0, 1);
-                infoRT.anchoredPosition = new Vector2(10, yPos);
-                infoRT.sizeDelta = new Vector2(-20, 20);
 
                 // Resize Grip
                 GameObject grip = new GameObject("ResizeGrip");
@@ -572,11 +763,12 @@ namespace TRStats
                 GameObject tri = new GameObject("Triangle");
                 tri.transform.SetParent(grip.transform, false);
                 Text triText = tri.AddComponent<Text>();
-                triText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+                if (uiFont != null) triText.font = uiFont;
                 triText.text = "\u25E2";
                 triText.fontSize = 16;
                 triText.color = new Color(1f, 0.9f, 0.7f, 0.8f);
                 triText.alignment = TextAnchor.MiddleCenter;
+                triText.raycastTarget = false;
                 RectTransform triRT = tri.GetComponent<RectTransform>();
                 triRT.anchorMin = Vector2.zero;
                 triRT.anchorMax = Vector2.one;
@@ -585,14 +777,30 @@ namespace TRStats
                 ResizeHandler rh = grip.AddComponent<ResizeHandler>();
                 rh.PanelRect = _panelRT;
 
+                ch.ContentObj = scrollObj;
+                ch.ExtraHideObj = scrollbarObj;
+                ch.ExtraHideObj2 = grip;
+
                 UIRaycastUtil.Optimize(_uiObj);
-                File.AppendAllText(Plugin.LogPath, "UI Created Successfully!\n");
-            } catch (Exception ex) {
-                File.AppendAllText(Plugin.LogPath, "CreateUI Error: " + ex.ToString() + "\n");
+                _uiObj.SetActive(_showUI);
+            }
+            catch (Exception ex)
+            {
+                ModLog.WriteErrorThrottled(Plugin.LogPath, "CreateUI", "CreateUI Error: " + ex, 30f);
             }
         }
 
-        float CreateSectionHeader(Transform parent, string text, float yPos)
+        private static string FormatSignedInt(int val)
+        {
+            return (val >= 0 ? "+" : "") + val.ToString();
+        }
+
+        private static string FormatSignedPercent(float val)
+        {
+            return (val >= 0f ? "+" : "") + val.ToString("F0") + "%";
+        }
+
+        private static void CreateSectionHeader(Transform parent, Font font, string text)
         {
             GameObject headerObj = new GameObject(text + "_Header");
             headerObj.transform.SetParent(parent, false);
@@ -600,59 +808,50 @@ namespace TRStats
             le.minHeight = 20;
 
             Text headerText = headerObj.AddComponent<Text>();
-            headerText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+            if (font != null) headerText.font = font;
             headerText.text = "=== " + text + " ===";
             headerText.color = new Color(1f, 0.8f, 0.4f);
             headerText.fontSize = 12;
             headerText.fontStyle = FontStyle.Bold;
             headerText.alignment = TextAnchor.MiddleCenter;
-            RectTransform headerRT = headerObj.GetComponent<RectTransform>();
-            headerRT.anchorMin = new Vector2(0, 1);
-            headerRT.anchorMax = new Vector2(1, 1);
-            headerRT.pivot = new Vector2(0.5f, 1);
-            headerRT.anchoredPosition = new Vector2(0, yPos);
-            headerRT.sizeDelta = new Vector2(0, 20);
-            return yPos - 22;
         }
 
-        float CreateSliderRow(Transform parent, string label, float min, float max, float defaultVal, float yPos, out Text valueText, out Slider slider)
+        private static void CreateSliderRow(Transform parent, Font font, string label, float min, float max, float defaultVal, string formattedDefault, out Text valueText, out Slider slider)
         {
             GameObject rowObj = new GameObject(label + "_Row");
             rowObj.transform.SetParent(parent, false);
             LayoutElement leRow = rowObj.AddComponent<LayoutElement>();
-            leRow.minHeight = 45;
+            leRow.minHeight = 42;
 
             GameObject labelObj = new GameObject("Label");
             labelObj.transform.SetParent(rowObj.transform, false);
             Text labelText = labelObj.AddComponent<Text>();
-            labelText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+            if (font != null) labelText.font = font;
             labelText.text = label;
             labelText.color = new Color(0.9f, 0.85f, 0.7f);
             labelText.fontSize = 12;
             labelText.alignment = TextAnchor.MiddleLeft;
             RectTransform labelRT = labelObj.GetComponent<RectTransform>();
-            if (labelRT == null) labelRT = labelObj.AddComponent<RectTransform>();
             labelRT.anchorMin = new Vector2(0, 1);
             labelRT.anchorMax = new Vector2(0, 1);
             labelRT.pivot = new Vector2(0, 1);
-            labelRT.anchoredPosition = new Vector2(10, -5);
-            labelRT.sizeDelta = new Vector2(140, 20);
+            labelRT.anchoredPosition = new Vector2(4, -2);
+            labelRT.sizeDelta = new Vector2(180, 18);
 
             GameObject valObj = new GameObject("Value");
             valObj.transform.SetParent(rowObj.transform, false);
             valueText = valObj.AddComponent<Text>();
-            valueText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
-            valueText.text = defaultVal.ToString("F2");
+            if (font != null) valueText.font = font;
+            valueText.text = formattedDefault;
             valueText.color = new Color(0.4f, 1f, 0.4f);
             valueText.fontSize = 12;
             valueText.alignment = TextAnchor.MiddleRight;
             RectTransform valRT = valObj.GetComponent<RectTransform>();
-            if (valRT == null) valRT = valObj.AddComponent<RectTransform>();
             valRT.anchorMin = new Vector2(1, 1);
             valRT.anchorMax = new Vector2(1, 1);
             valRT.pivot = new Vector2(1, 1);
-            valRT.anchoredPosition = new Vector2(-10, -5); 
-            valRT.sizeDelta = new Vector2(70, 20);
+            valRT.anchoredPosition = new Vector2(-4, -2);
+            valRT.sizeDelta = new Vector2(70, 18);
 
             GameObject sliderObj = new GameObject("Slider");
             sliderObj.transform.SetParent(rowObj.transform, false);
@@ -662,20 +861,19 @@ namespace TRStats
             slider.value = defaultVal;
 
             RectTransform sliderRT = sliderObj.GetComponent<RectTransform>();
-            if (sliderRT == null) sliderRT = sliderObj.AddComponent<RectTransform>();
             sliderRT.anchorMin = new Vector2(0, 0);
             sliderRT.anchorMax = new Vector2(1, 0);
             sliderRT.pivot = new Vector2(0.5f, 0);
-            sliderRT.anchoredPosition = new Vector2(0, 5);
-            sliderRT.sizeDelta = new Vector2(-20, 16);
+            sliderRT.anchoredPosition = new Vector2(0, 4);
+            sliderRT.sizeDelta = new Vector2(-8, 16);
 
             GameObject bgObj = new GameObject("Background");
             bgObj.transform.SetParent(sliderObj.transform, false);
             Image bgImg = bgObj.AddComponent<Image>();
             bgImg.color = new Color(0.2f, 0.15f, 0.1f);
             RectTransform bgRT = bgObj.GetComponent<RectTransform>();
-            if (bgRT == null) bgRT = bgObj.AddComponent<RectTransform>();
-            bgRT.anchorMin = Vector2.zero; bgRT.anchorMax = Vector2.one;
+            bgRT.anchorMin = Vector2.zero;
+            bgRT.anchorMax = Vector2.one;
             bgRT.sizeDelta = Vector2.zero;
             slider.targetGraphic = bgImg;
 
@@ -691,15 +889,16 @@ namespace TRStats
             Image fillImg = fill.AddComponent<Image>();
             fillImg.color = new Color(0.6f, 0.4f, 0.1f);
             RectTransform fillRT = fill.GetComponent<RectTransform>();
-            if (fillRT == null) fillRT = fill.AddComponent<RectTransform>();
-            fillRT.anchorMin = Vector2.zero; fillRT.anchorMax = Vector2.one;
+            fillRT.anchorMin = Vector2.zero;
+            fillRT.anchorMax = Vector2.one;
             fillRT.sizeDelta = Vector2.zero;
             slider.fillRect = fillRT;
 
             GameObject handleArea = new GameObject("Handle Slide Area");
             handleArea.transform.SetParent(sliderObj.transform, false);
             RectTransform handleAreaRT = handleArea.AddComponent<RectTransform>();
-            handleAreaRT.anchorMin = Vector2.zero; handleAreaRT.anchorMax = Vector2.one;
+            handleAreaRT.anchorMin = Vector2.zero;
+            handleAreaRT.anchorMax = Vector2.one;
             handleAreaRT.sizeDelta = new Vector2(-10, 0);
 
             GameObject handle = new GameObject("Handle");
@@ -707,28 +906,17 @@ namespace TRStats
             Image handleImg = handle.AddComponent<Image>();
             handleImg.color = new Color(0.9f, 0.7f, 0.3f);
             RectTransform handleRT = handle.GetComponent<RectTransform>();
-            if (handleRT == null) handleRT = handle.AddComponent<RectTransform>();
             handleRT.sizeDelta = new Vector2(12, 0);
             slider.handleRect = handleRT;
-
-            return yPos;
         }
 
-        float CreateToggleRow(Transform parent, string label, bool defaultVal, float yPos, out Toggle toggle)
+        private static void CreateToggleRow(Transform parent, Font font, string label, bool defaultVal, out Toggle toggle)
         {
             GameObject rowObj = new GameObject(label + "_Row");
             rowObj.transform.SetParent(parent, false);
             LayoutElement le = rowObj.AddComponent<LayoutElement>();
-            le.minHeight = 25;
-            RectTransform rowRT = rowObj.GetComponent<RectTransform>();
-            if (rowRT == null) rowRT = rowObj.AddComponent<RectTransform>();
-            rowRT.anchorMin = new Vector2(0, 1);
-            rowRT.anchorMax = new Vector2(1, 1);
-            rowRT.pivot = new Vector2(0.5f, 1);
-            rowRT.anchoredPosition = new Vector2(0, yPos);
-            rowRT.sizeDelta = new Vector2(0, 25);
+            le.minHeight = 24;
 
-            // Toggle background
             GameObject toggleBg = new GameObject("Background");
             toggleBg.transform.SetParent(rowObj.transform, false);
             Image bgImg = toggleBg.AddComponent<Image>();
@@ -737,30 +925,27 @@ namespace TRStats
             bgRT.anchorMin = new Vector2(0, 0.5f);
             bgRT.anchorMax = new Vector2(0, 0.5f);
             bgRT.pivot = new Vector2(0, 0.5f);
-            bgRT.anchoredPosition = new Vector2(10, 0);
-            bgRT.sizeDelta = new Vector2(22, 22);
+            bgRT.anchoredPosition = new Vector2(4, 0);
+            bgRT.sizeDelta = new Vector2(20, 20);
 
-            // Checkmark
             GameObject checkmark = new GameObject("Checkmark");
             checkmark.transform.SetParent(toggleBg.transform, false);
             Image checkImg = checkmark.AddComponent<Image>();
             checkImg.color = new Color(0.4f, 1f, 0.4f);
             RectTransform checkRT = checkmark.GetComponent<RectTransform>();
-            checkRT.anchorMin = new Vector2(0.1f, 0.1f);
-            checkRT.anchorMax = new Vector2(0.9f, 0.9f);
+            checkRT.anchorMin = new Vector2(0.15f, 0.15f);
+            checkRT.anchorMax = new Vector2(0.85f, 0.85f);
             checkRT.sizeDelta = Vector2.zero;
 
-            // Toggle component
             toggle = rowObj.AddComponent<Toggle>();
             toggle.isOn = defaultVal;
             toggle.targetGraphic = bgImg;
             toggle.graphic = checkImg;
 
-            // Label
             GameObject labelObj = new GameObject("Label");
             labelObj.transform.SetParent(rowObj.transform, false);
             Text labelText = labelObj.AddComponent<Text>();
-            labelText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+            if (font != null) labelText.font = font;
             labelText.text = label;
             labelText.color = new Color(0.9f, 0.85f, 0.7f);
             labelText.fontSize = 12;
@@ -768,39 +953,26 @@ namespace TRStats
             RectTransform labelRT = labelObj.GetComponent<RectTransform>();
             labelRT.anchorMin = new Vector2(0, 0);
             labelRT.anchorMax = new Vector2(1, 1);
-            labelRT.offsetMin = new Vector2(40, 0);
-            labelRT.offsetMax = new Vector2(-10, 0);
-
-            return yPos - 28;
+            labelRT.offsetMin = new Vector2(32, 0);
+            labelRT.offsetMax = new Vector2(-4, 0);
         }
 
-        // A quantity box on the left and an action button filling the rest of the row.
-        float CreateSpawnRow(Transform parent, string buttonText, float yPos, out InputField qtyInput, UnityEngine.Events.UnityAction onClick)
+        private static void CreateSpawnRow(Transform parent, Font font, string buttonText, out InputField qtyInput, UnityEngine.Events.UnityAction onClick)
         {
-            Font font = Resources.GetBuiltinResource<Font>("Arial.ttf");
-
             GameObject rowObj = new GameObject(buttonText + "_Row");
             rowObj.transform.SetParent(parent, false);
             LayoutElement le = rowObj.AddComponent<LayoutElement>();
             le.minHeight = 28;
-            RectTransform rowRT = rowObj.GetComponent<RectTransform>();
-            if (rowRT == null) rowRT = rowObj.AddComponent<RectTransform>();
-            rowRT.anchorMin = new Vector2(0, 1);
-            rowRT.anchorMax = new Vector2(1, 1);
-            rowRT.pivot = new Vector2(0.5f, 1);
-            rowRT.anchoredPosition = new Vector2(0, yPos);
-            rowRT.sizeDelta = new Vector2(0, 28);
 
-            // Quantity box
             GameObject fieldObj = new GameObject("Quantity");
             fieldObj.transform.SetParent(rowObj.transform, false);
             Image fieldBg = fieldObj.AddComponent<Image>();
-            fieldBg.color = new Color(0.12f, 0.08f, 0.05f);
+            fieldBg.color = new Color(0.15f, 0.1f, 0.06f);
             RectTransform fieldRT = fieldObj.GetComponent<RectTransform>();
             fieldRT.anchorMin = new Vector2(0, 0);
             fieldRT.anchorMax = new Vector2(0, 1);
             fieldRT.pivot = new Vector2(0, 0.5f);
-            fieldRT.anchoredPosition = new Vector2(10, 0);
+            fieldRT.anchoredPosition = new Vector2(4, 0);
             fieldRT.sizeDelta = new Vector2(64, 0);
 
             Text fieldText = CreateInnerText(fieldObj.transform, "Text", font, new Color(1f, 0.9f, 0.6f), FontStyle.Normal);
@@ -815,34 +987,30 @@ namespace TRStats
             qtyInput.characterLimit = 3;
             qtyInput.text = DefaultSpawnQuantity.ToString();
 
-            // Action button
             GameObject btnObj = new GameObject(buttonText + "_Button");
             btnObj.transform.SetParent(rowObj.transform, false);
             Image btnImg = btnObj.AddComponent<Image>();
             btnImg.color = new Color(0.3f, 0.2f, 0.1f);
             Button btn = btnObj.AddComponent<Button>();
             btn.targetGraphic = btnImg;
+            UIStyleUtil.ApplyButtonColors(btn, btnImg.color);
             btn.onClick.AddListener(onClick);
             RectTransform btnRT = btnObj.GetComponent<RectTransform>();
             btnRT.anchorMin = Vector2.zero;
             btnRT.anchorMax = Vector2.one;
-            btnRT.offsetMin = new Vector2(82, 0);
-            btnRT.offsetMax = new Vector2(-10, 0);
+            btnRT.offsetMin = new Vector2(74, 0);
+            btnRT.offsetMax = new Vector2(-4, 0);
 
             Text btnText = CreateInnerText(btnObj.transform, "Text", font, new Color(1f, 0.9f, 0.6f), FontStyle.Normal);
             btnText.text = buttonText;
-
-            return yPos - 32;
         }
 
-        // A single-line text filling its parent with a small inset. InputField needs rich text off
-        // on its text component, so it is off for all of these.
-        Text CreateInnerText(Transform parent, string name, Font font, Color color, FontStyle style)
+        private static Text CreateInnerText(Transform parent, string name, Font font, Color color, FontStyle style)
         {
             GameObject obj = new GameObject(name);
             obj.transform.SetParent(parent, false);
             Text t = obj.AddComponent<Text>();
-            t.font = font;
+            if (font != null) t.font = font;
             t.fontSize = 12;
             t.fontStyle = style;
             t.color = color;
@@ -856,54 +1024,39 @@ namespace TRStats
             return t;
         }
 
-        float CreateStatusLine(Transform parent, string initialText, float yPos, out Text statusText)
+        private static void CreateStatusLine(Transform parent, Font font, string initialText, out Text statusText)
         {
             GameObject rowObj = new GameObject("StatusLine");
             rowObj.transform.SetParent(parent, false);
             LayoutElement le = rowObj.AddComponent<LayoutElement>();
-            le.minHeight = 18;
-            RectTransform rowRT = rowObj.GetComponent<RectTransform>();
-            if (rowRT == null) rowRT = rowObj.AddComponent<RectTransform>();
-            rowRT.anchorMin = new Vector2(0, 1);
-            rowRT.anchorMax = new Vector2(1, 1);
-            rowRT.pivot = new Vector2(0.5f, 1);
-            rowRT.anchoredPosition = new Vector2(0, yPos);
-            rowRT.sizeDelta = new Vector2(0, 18);
+            le.minHeight = 16;
 
-            statusText = CreateInnerText(rowObj.transform, "Text", Resources.GetBuiltinResource<Font>("Arial.ttf"), new Color(0.65f, 0.62f, 0.55f), FontStyle.Normal);
+            statusText = CreateInnerText(rowObj.transform, "Text", font, new Color(0.68f, 0.65f, 0.58f), FontStyle.Normal);
             statusText.fontSize = 11;
             statusText.alignment = TextAnchor.MiddleLeft;
-            statusText.rectTransform.offsetMin = new Vector2(10, 0);
+            statusText.rectTransform.offsetMin = new Vector2(4, 0);
             statusText.text = initialText;
-
-            return yPos - 20;
         }
 
-        float CreateButton(Transform parent, string text, float yPos, UnityEngine.Events.UnityAction onClick)
+        private static void CreateButton(Transform parent, Font font, string text, UnityEngine.Events.UnityAction onClick)
         {
             GameObject btnObj = new GameObject(text + "_Button");
             btnObj.transform.SetParent(parent, false);
             LayoutElement le = btnObj.AddComponent<LayoutElement>();
-            le.minHeight = 28;
+            le.minHeight = 27;
 
             Image btnImg = btnObj.AddComponent<Image>();
             btnImg.color = new Color(0.3f, 0.2f, 0.1f);
 
             Button btn = btnObj.AddComponent<Button>();
             btn.targetGraphic = btnImg;
+            UIStyleUtil.ApplyButtonColors(btn, btnImg.color);
             btn.onClick.AddListener(onClick);
-
-            RectTransform btnRT = btnObj.GetComponent<RectTransform>();
-            btnRT.anchorMin = new Vector2(0, 1);
-            btnRT.anchorMax = new Vector2(1, 1);
-            btnRT.pivot = new Vector2(0.5f, 1);
-            btnRT.anchoredPosition = new Vector2(0, yPos);
-            btnRT.sizeDelta = new Vector2(-20, 28);
 
             GameObject txtObj = new GameObject("Text");
             txtObj.transform.SetParent(btnObj.transform, false);
             Text btnText = txtObj.AddComponent<Text>();
-            btnText.font = Resources.GetBuiltinResource<Font>("Arial.ttf");
+            if (font != null) btnText.font = font;
             btnText.text = text;
             btnText.color = new Color(1f, 0.9f, 0.6f);
             btnText.fontSize = 12;
@@ -912,8 +1065,6 @@ namespace TRStats
             txtRT.anchorMin = Vector2.zero;
             txtRT.anchorMax = Vector2.one;
             txtRT.sizeDelta = Vector2.zero;
-
-            return yPos - 32;
         }
 
         void OnSpeedChanged()
@@ -926,24 +1077,29 @@ namespace TRStats
         void OnCapacityChanged()
         {
             if (_capacitySlider == null || _capacityText == null) return;
-            Plugin.ExtraCustomerCapacity.Value = (int)_capacitySlider.value;
-            string sign = _capacitySlider.value >= 0 ? "+" : "";
-            _capacityText.text = sign + ((int)_capacitySlider.value).ToString();
+            int val = Mathf.RoundToInt(_capacitySlider.value);
+            Plugin.ExtraCustomerCapacity.Value = val;
+            Patches.ExtraCustomerCapacityValue = val;
+            _capacityText.text = FormatSignedInt(val);
+            UpdateInfoText();
         }
 
         void OnPriceChanged()
         {
             if (_priceSlider == null || _priceText == null) return;
             Plugin.PriceModifier.Value = _priceSlider.value;
-            string sign = _priceSlider.value >= 0 ? "+" : "";
-            _priceText.text = sign + _priceSlider.value.ToString("F0") + "%";
+            Patches.PriceModifierValue = _priceSlider.value;
+            _priceText.text = FormatSignedPercent(_priceSlider.value);
         }
 
         void OnWorkAvoidChanged()
         {
             if (_workAvoidSlider == null || _workAvoidText == null) return;
-            Patches.EmployeeWorkAvoidanceMultiplier.Value = _workAvoidSlider.value;
-            _workAvoidText.text = _workAvoidSlider.value.ToString("F1") + "x";
+            float mult = _workAvoidSlider.value;
+            Patches.EmployeeWorkAvoidanceMultiplier.Value = mult;
+            Patches.WorkAvoidanceValue = mult;
+            _workAvoidText.text = mult.ToString("F1") + "x";
+            ApplyWorkAvoidanceToLiveEmployees(mult);
         }
 
         void OnServeSpeedChanged()
@@ -953,382 +1109,402 @@ namespace TRStats
             Plugin.ServeSpeedSeconds.Value = seconds;
             _serveSpeedText.text = seconds + "s";
             _serveSpeedEngaged = true;
-            // A user action applies now; do not make them wait for the periodic re-scan.
-            _nextServeSpeedTime = 0f;
-            ApplyServeSpeed();
+            ApplyServeSpeedToLiveBarworkers((float)seconds);
         }
 
         void OnCustomerSpeedChanged()
         {
             if (_custSpeedSlider == null || _custSpeedText == null) return;
-            Plugin.CustomerSpeedMultiplier.Value = _custSpeedSlider.value;
-            _custSpeedText.text = _custSpeedSlider.value.ToString("F1") + "x";
+            float newMult = _custSpeedSlider.value;
+            Plugin.CustomerSpeedMultiplier.Value = newMult;
+            Patches.CustomerSpeedValue = newMult;
+            _custSpeedText.text = newMult.ToString("F1") + "x";
+            RescaleCurrentlyEatingCustomers(newMult);
         }
 
-        // Periodically shortens remaining eating time on all customers so they finish faster
-        // (multiplier < 1 = eat faster = more throughput). Also scales order patience on
-        // CustomerInfo templates so new customers order more aggressively.
-        void ApplyCustomerSpeed()
+        // Rescales currently-eating customers ONCE when the user moves the slider, using
+        // TavernManager.customers (O(N_customers), zero FindObjectsOfType) and ratio newMult/oldMult
+        // so repeated slider adjustments stay mathematically exact.
+        private static void RescaleCurrentlyEatingCustomers(float newMult)
         {
-            float mult = Plugin.CustomerSpeedMultiplier.Value;
-            if (mult >= 0.99f && mult <= 1.01f) return; // 1.0x = no change
-            if (Time.time < _nextCustomerSpeedTime) return;
-            _nextCustomerSpeedTime = Time.time + 1f;
+            float prevMult = _appliedCustomerSpeed;
+            _appliedCustomerSpeed = newMult;
+            if (prevMult <= 0.01f) prevMult = 1.0f;
+            float ratio = newMult / prevMult;
+            if (Mathf.Abs(ratio - 1.0f) <= 0.005f) return;
 
-            try {
-                Customer[] customers = FindObjectsOfType<Customer>();
-                foreach (Customer c in customers)
+            try
+            {
+                TavernManager tm = FastReflection.GetStaticFieldSingleton<TavernManager>();
+                if (tm == null || tm.customers == null) return;
+
+                float now = Time.time;
+                List<Customer> list = tm.customers;
+                for (int i = 0; i < list.Count; i++)
                 {
+                    Customer c = list[i];
                     if (c == null) continue;
-                    try {
-                        // currentFinishEatTime is an absolute Time.time value. Scale the remaining
-                        // duration so they finish sooner.
-                        if (c.currentFinishEatTime > Time.time)
-                        {
-                            float remaining = c.currentFinishEatTime - Time.time;
-                            c.currentFinishEatTime = Time.time + remaining * mult;
-                        }
-                    } catch {}
-                }
-            } catch {}
-        }
-
-        void ApplyServeSpeed()
-        {
-            // Re-applying exists to catch newly hired staff, and hiring is rare, so the
-            // scene scan runs on a slower cadence than the UI loop, not on every tick.
-            if (Time.unscaledTime < _nextServeSpeedTime) return;
-            _nextServeSpeedTime = Time.unscaledTime + 5f;
-
-            float seconds = (float)Plugin.ServeSpeedSeconds.Value;
-            Barworker[] barworkers = FindObjectsOfType<Barworker>();
-            int count = 0;
-            foreach (Barworker bw in barworkers)
-            {
-                if (bw == null) continue;
-                try {
-                    // Remember each barworker's vanilla timing the first time we touch it, so Reset
-                    // can put it back exactly rather than forcing an arbitrary default.
-                    if (!_originalServeTaking.ContainsKey(bw))
+                    if (c.currentFinishEatTime > now)
                     {
-                        _originalServeTaking[bw] = bw.timeTakingDrink;
-                        _originalServeAfter[bw] = bw.timeAfterServe;
+                        float remaining = c.currentFinishEatTime - now;
+                        c.currentFinishEatTime = now + Mathf.Max(0.5f, remaining * ratio);
                     }
-                    bw.timeTakingDrink = seconds;
-                    bw.timeAfterServe = seconds * 0.25f;
-                    count++;
-                } catch {}
+                }
             }
+            catch { }
+        }
 
-            ForgetDestroyedBarworkers();
+        private static void ApplyServeSpeedToLiveBarworkers(float seconds)
+        {
+            PruneDeadBarworkers();
 
-            // Only log when the result actually changes. This used to append to the log on
-            // every tick, a synchronous disk write every couple of seconds all session.
-            if (seconds != _loggedServeSeconds || count != _loggedServeCount)
+            // Also check the Barworker static singleton in case one existed before hooks attached.
+            Barworker singleton = FastReflection.GetStaticFieldSingleton<Barworker>();
+            if (singleton != null) _liveBarworkers.Add(singleton);
+
+            foreach (Barworker bw in _liveBarworkers)
             {
-                _loggedServeSeconds = seconds;
-                _loggedServeCount = count;
-                try { File.AppendAllText(Plugin.LogPath, "Serve speed set to " + seconds + "s on " + count + " barworkers\n"); } catch {}
+                ApplyServeToOne(bw, seconds);
             }
         }
 
-        // Barworkers destroyed by the game (fired, or a scene change) would otherwise sit in the
-        // originals cache for the rest of the session, so drop them once Unity reports them dead.
-        void ForgetDestroyedBarworkers()
+        private static void ApplyWorkAvoidanceToLiveEmployees(float mult)
         {
-            _destroyedBarworkers.Clear();
-            foreach (var pair in _originalServeTaking)
+            PruneDeadEmployees();
+            foreach (Employee emp in _liveEmployees)
             {
-                if (pair.Key == null) _destroyedBarworkers.Add(pair.Key);
-            }
-            foreach (Barworker dead in _destroyedBarworkers)
-            {
-                _originalServeTaking.Remove(dead);
-                _originalServeAfter.Remove(dead);
+                ApplyWorkAvoidToOne(emp, mult);
             }
         }
 
-        // Restores each barworker's original serve timing captured by ApplyServeSpeed.
-        void ResetServeSpeed()
+        private static void ResetServeSpeed()
         {
-            int restored = 0;
-            foreach (var pair in _originalServeTaking)
+            PruneDeadBarworkers();
+            foreach (KeyValuePair<Barworker, float> pair in _originalServeTaking)
             {
                 Barworker bw = pair.Key;
                 if (bw == null) continue;
-                try {
+                try
+                {
                     bw.timeTakingDrink = pair.Value;
                     float after;
                     if (_originalServeAfter.TryGetValue(bw, out after)) bw.timeAfterServe = after;
-                    restored++;
-                } catch {}
+                }
+                catch { }
             }
             _originalServeTaking.Clear();
             _originalServeAfter.Clear();
-            _loggedServeSeconds = -1f;
-            _loggedServeCount = -1;
-            _nextServeSpeedTime = 0f;
-            try { File.AppendAllText(Plugin.LogPath, "Serve speed restored to vanilla on " + restored + " barworkers\n"); } catch {}
+        }
+
+        private static void ResetEmployeeWorkAvoidance()
+        {
+            PruneDeadEmployees();
+            foreach (KeyValuePair<Employee, EmployeeVanillaAvoid> pair in _originalEmployeeAvoid)
+            {
+                Employee emp = pair.Key;
+                if (emp == null) continue;
+                try
+                {
+                    emp.avoidWorkMinTime = pair.Value.MinTime;
+                    emp.avoidWorkMaxTime = pair.Value.MaxTime;
+                    emp.avoidWorkRateMin = pair.Value.RateMin;
+                    emp.avoidWorkRateMax = pair.Value.RateMax;
+                }
+                catch { }
+            }
+            _originalEmployeeAvoid.Clear();
+        }
+
+        void SetActionStatus(string message)
+        {
+            UITextUtil.SetTextIfChanged(_actionStatusText, message);
+        }
+
+        void SetSpawnStatus(string message)
+        {
+            UITextUtil.SetTextIfChanged(_spawnStatusText, message);
         }
 
         void WaterAllCrops()
         {
-            try {
+            try
+            {
                 int count = 0;
                 FertileSoil[] soils = FindObjectsOfType<FertileSoil>();
-                foreach (FertileSoil soil in soils)
+                for (int i = 0; i < soils.Length; i++)
                 {
+                    FertileSoil soil = soils[i];
                     if (soil != null)
                     {
                         soil.daysUntilDry = 5;
+                        try { soil.ChangeCropAppearanceIfWatered(); } catch { }
                         count++;
                     }
                 }
-                File.AppendAllText(Plugin.LogPath, "Watered " + count + " soil tiles\n");
-            } catch (Exception ex) {
-                File.AppendAllText(Plugin.LogPath, "WaterAllCrops Error: " + ex.Message + "\n");
+                string msg = "Watered " + count + " soil tiles.";
+                SetActionStatus(msg);
+                ModLog.WriteLine(Plugin.LogPath, msg);
+            }
+            catch (Exception ex)
+            {
+                SetActionStatus("Water crops failed: " + ex.Message);
+                ModLog.WriteErrorThrottled(Plugin.LogPath, "waterCrops", "WaterAllCrops Error: " + ex.Message, 10f);
             }
         }
 
         void CareForAnimals()
         {
-            try {
+            try
+            {
                 int water = 0;
-                // Standard water bowls (cows, sheep, pigs, and chickens on a standard water feeder).
-                // FindObjectsOfType returns an empty array when none exist, so a farm with only hen
-                // houses (or no animals at all) is handled gracefully.
                 AnimalFeederWater[] waters = FindObjectsOfType<AnimalFeederWater>();
-                foreach (AnimalFeederWater feeder in waters)
+                for (int i = 0; i < waters.Length; i++)
                 {
+                    AnimalFeederWater feeder = waters[i];
                     if (feeder == null) continue;
-                    try {
-                        // FillFeeder clamps to the feeder's maxAmount for its current level, so a
-                        // large amount tops it off. The fill happens before the UI/online calls, so
-                        // even if those throw, the water is still set.
+                    try
+                    {
                         feeder.FillFeeder(1, 9999);
                         water++;
-                    } catch (Exception ex) {
-                        File.AppendAllText(Plugin.LogPath, "CareForAnimals water feeder error: " + ex.Message + "\n");
+                    }
+                    catch (Exception ex)
+                    {
+                        ModLog.WriteErrorThrottled(Plugin.LogPath, "animalWater", "CareForAnimals water error: " + ex.Message, 10f);
                     }
                 }
 
-                // Hen-house water feeders. They have no public FillFeeder, so set currentAmount to the
-                // max for the feeder's level and refresh the sprite, mirroring the game's own fill.
                 int henWater = 0;
                 AnimalFeederWaterHenHouse[] henHouses = FindObjectsOfType<AnimalFeederWaterHenHouse>();
-                foreach (AnimalFeederWaterHenHouse feeder in henHouses)
+                for (int i = 0; i < henHouses.Length; i++)
                 {
+                    AnimalFeederWaterHenHouse feeder = henHouses[i];
                     if (feeder == null) continue;
-                    try {
+                    try
+                    {
                         int level = GetFeederLevel(feeder);
                         int[] maxAmount = feeder.maxAmount;
                         int max = (maxAmount != null && level >= 0 && level < maxAmount.Length) ? maxAmount[level] : 0;
-                        if (max > 0) {
+                        if (max > 0)
+                        {
                             feeder.currentAmount = max;
-                            if (feeder.farmBuilding != null) {
+                            if (feeder.farmBuilding != null)
+                            {
                                 try { feeder.farmBuilding.UpdateAnimalsState(); } catch { }
                             }
                             feeder.UpdateSprite();
                             henWater++;
                         }
-                    } catch (Exception ex) {
-                        File.AppendAllText(Plugin.LogPath, "CareForAnimals hen-house error: " + ex.Message + "\n");
+                    }
+                    catch (Exception ex)
+                    {
+                        ModLog.WriteErrorThrottled(Plugin.LogPath, "henWater", "CareForAnimals hen-house error: " + ex.Message, 10f);
                     }
                 }
 
-                // Food troughs (AnimalFeederFood and AnimalFeederChicken). No public fill method, so
-                // add each feeder's allowed food to its container up to the max for its level.
                 int food = 0;
-                List<AnimalFeeder> foodFeeders = new List<AnimalFeeder>();
-                foreach (AnimalFeederFood ff in FindObjectsOfType<AnimalFeederFood>()) foodFeeders.Add(ff);
-                foreach (AnimalFeederChicken cf in FindObjectsOfType<AnimalFeederChicken>()) foodFeeders.Add(cf);
-                foreach (AnimalFeeder feeder in foodFeeders)
-                {
-                    if (feeder == null) continue;
-                    try {
-                        Container container = feeder.container;
-                        if (container == null) continue;
-                        Item[] allowed = container.allowedItemsList;
-                        if (allowed == null || allowed.Length == 0) continue;
-                        Item foodItem = allowed[0];
-                        int level = GetFeederLevel(feeder);
-                        int[] maxAmount = feeder.maxAmount;
-                        int max = (maxAmount != null && level >= 0 && level < maxAmount.Length) ? maxAmount[level] : 0;
-                        int current = container.GetNumberOfItems();
-                        int need = max > current ? max - current : 0;
-                        int added = 0;
-                        while (added < need) {
-                            ItemInstance foodInstance = CreateItemInstance(foodItem);
-                            if (foodInstance == null) break;
-                            Slot addedSlot = container.AddItemInstance(1, foodInstance, false, false);
-                            if (addedSlot == null) break; // rejected or full
-                            added++;
-                        }
-                        if (added > 0) {
-                            if (feeder.farmBuilding != null) { try { feeder.farmBuilding.UpdateAnimalsState(); } catch { } }
-                            food++;
-                        }
-                    } catch (Exception ex) {
-                        File.AppendAllText(Plugin.LogPath, "CareForAnimals food feeder error: " + ex.Message + "\n");
-                    }
-                }
+                food += FillFoodFeeders(FindObjectsOfType<AnimalFeederFood>());
+                food += FillFoodFeeders(FindObjectsOfType<AnimalFeederChicken>());
 
-                File.AppendAllText(Plugin.LogPath, "Care for animals: filled " + water + " water feeders, " + henWater + " hen-house water feeders, and " + food + " food troughs\n");
-            } catch (Exception ex) {
-                File.AppendAllText(Plugin.LogPath, "CareForAnimals Error: " + ex.Message + "\n");
+                string msg = "Animals: " + water + " water, " + henWater + " coop water, " + food + " food troughs.";
+                SetActionStatus(msg);
+                ModLog.WriteLine(Plugin.LogPath, msg);
+            }
+            catch (Exception ex)
+            {
+                SetActionStatus("Care for animals failed: " + ex.Message);
+                ModLog.WriteErrorThrottled(Plugin.LogPath, "careAnimals", "CareForAnimals Error: " + ex.Message, 10f);
             }
         }
 
-        private static FieldInfo _feederLevelField;
-        private static int GetFeederLevel(AnimalFeeder feeder)
+        private static int FillFoodFeeders<T>(T[] feeders) where T : AnimalFeeder
         {
-            if (feeder == null) return 0;
-            try {
-                if (_feederLevelField == null) {
-                    _feederLevelField = typeof(AnimalFeeder).GetField("_level", BindingFlags.NonPublic | BindingFlags.Instance);
+            if (feeders == null) return 0;
+            int filled = 0;
+            for (int i = 0; i < feeders.Length; i++)
+            {
+                AnimalFeeder feeder = feeders[i];
+                if (feeder == null) continue;
+                try
+                {
+                    Container container = feeder.container;
+                    if (container == null) continue;
+                    Item[] allowed = container.allowedItemsList;
+                    if (allowed == null || allowed.Length == 0) continue;
+                    Item foodItem = allowed[0];
+                    int level = GetFeederLevel(feeder);
+                    int[] maxAmount = feeder.maxAmount;
+                    int max = (maxAmount != null && level >= 0 && level < maxAmount.Length) ? maxAmount[level] : 0;
+                    int current = container.GetNumberOfItems();
+                    int need = max > current ? max - current : 0;
+                    int added = 0;
+                    while (added < need)
+                    {
+                        ItemInstance foodInstance = CreateItemInstance(foodItem);
+                        if (foodInstance == null) break;
+                        Slot addedSlot = container.AddItemInstance(1, foodInstance, false, false);
+                        if (addedSlot == null) break;
+                        added++;
+                    }
+                    if (added > 0)
+                    {
+                        if (feeder.farmBuilding != null)
+                        {
+                            try { feeder.farmBuilding.UpdateAnimalsState(); } catch { }
+                        }
+                        filled++;
+                    }
                 }
-                if (_feederLevelField != null) return (int)_feederLevelField.GetValue(feeder);
-            } catch { }
-            return 0;
+                catch (Exception ex)
+                {
+                    ModLog.WriteErrorThrottled(Plugin.LogPath, "animalFood", "CareForAnimals food error: " + ex.Message, 10f);
+                }
+            }
+            return filled;
         }
 
-        // Most units one click can drop. Magic fuel stacks, so it lands as a single pile, but the game
-        // spawns anything non-stackable as one object per unit, and thousands at once would stall.
-        private const int MaxSpawnQuantity = 999;
-        private const int DefaultSpawnQuantity = 10;
-
-        private static Fuel _magicFuel;
-        private static FieldInfo _itemIdField;
+        private static int GetFeederLevel(AnimalFeeder feeder)
+        {
+            if (feeder == null || FeederLevelField == null) return 0;
+            try { return (int)FeederLevelField.GetValue(feeder); } catch { return 0; }
+        }
 
         void SpawnMagicFuel()
         {
-            try {
+            try
+            {
                 int qty;
                 string raw = _spawnQtyInput != null ? _spawnQtyInput.text : "";
-                if (!int.TryParse(raw, out qty) || qty < 1) {
+                if (!int.TryParse(raw, out qty) || qty < 1)
+                {
                     SetSpawnStatus("Enter a quantity of 1 or more.");
                     return;
                 }
-                if (qty > MaxSpawnQuantity) {
+                if (qty > MaxSpawnQuantity)
+                {
                     qty = MaxSpawnQuantity;
                     if (_spawnQtyInput != null) _spawnQtyInput.text = qty.ToString();
                 }
 
-                PlayerController player = PlayerController.GetPlayer(1);
-                if (player == null) {
+                PlayerController player = FindLocalPlayer();
+                if (player == null)
+                {
                     SetSpawnStatus("No player found. Load into a save first.");
                     return;
                 }
 
                 Fuel fuel = FindMagicFuelItem();
-                if (fuel == null) {
+                if (fuel == null)
+                {
                     SetSpawnStatus("Could not find a magic fuel item in the game data.");
                     return;
                 }
 
                 ItemInstance instance = CreateItemInstance(fuel);
-                if (instance == null) {
+                if (instance == null)
+                {
                     SetSpawnStatus("Could not create " + GetItemLabel(fuel) + ".");
                     return;
                 }
 
-                // The same call the game uses for loot and harvest drops. With an amount it drops one
-                // stack of that size, or one object per unit for items that cannot stack.
                 DroppedItem.SpawnDroppedItem(player.transform.position, instance, qty);
 
                 string message = "Spawned " + qty + " " + GetItemLabel(fuel) + " at your feet.";
                 SetSpawnStatus(message);
-                File.AppendAllText(Plugin.LogPath, message + "\n");
-            } catch (Exception ex) {
+                ModLog.WriteLine(Plugin.LogPath, message);
+            }
+            catch (Exception ex)
+            {
                 SetSpawnStatus("Spawn failed: " + ex.Message);
-                try { File.AppendAllText(Plugin.LogPath, "SpawnMagicFuel Error: " + ex + "\n"); } catch {}
-            } finally {
-                // Hand keyboard focus back to the game so later key presses stop landing in the box.
+                ModLog.WriteErrorThrottled(Plugin.LogPath, "spawnFuel", "SpawnMagicFuel Error: " + ex.Message, 10f);
+            }
+            finally
+            {
                 if (EventSystem.current != null) EventSystem.current.SetSelectedGameObject(null);
             }
         }
 
-        void SetSpawnStatus(string message)
-        {
-            if (_spawnStatusText != null) _spawnStatusText.text = message;
-        }
-
-        // Magic fuel is any Fuel item flagged isMagical (Magic Shards in the current game). It is
-        // looked up in the item database at runtime instead of by ID, so new or renamed magic fuels
-        // still work. If there are several, the one that gives the most fuel per unit wins.
         private static Fuel FindMagicFuelItem()
         {
             if (_magicFuel != null) return _magicFuel;
 
             List<Fuel> found = new List<Fuel>();
-            foreach (ItemDatabase db in Resources.FindObjectsOfTypeAll<ItemDatabase>()) {
+            ItemDatabase[] dbs = Resources.FindObjectsOfTypeAll<ItemDatabase>();
+            for (int d = 0; d < dbs.Length; d++)
+            {
+                ItemDatabase db = dbs[d];
                 if (db == null || db.items == null) continue;
-                foreach (Item item in db.items) {
-                    Fuel f = item as Fuel;
+                for (int i = 0; i < db.items.Length; i++)
+                {
+                    Fuel f = db.items[i] as Fuel;
                     if (f != null && f.isMagical && !found.Contains(f)) found.Add(f);
                 }
             }
-            // The database is the source of truth; loaded Fuel assets are only a fallback.
-            if (found.Count == 0) {
-                foreach (Fuel f in Resources.FindObjectsOfTypeAll<Fuel>()) {
+            if (found.Count == 0)
+            {
+                Fuel[] fuels = Resources.FindObjectsOfTypeAll<Fuel>();
+                for (int i = 0; i < fuels.Length; i++)
+                {
+                    Fuel f = fuels[i];
                     if (f != null && f.isMagical && !found.Contains(f)) found.Add(f);
                 }
             }
 
             Fuel best = null;
-            foreach (Fuel f in found) {
-                if (best == null || f.fuelAmount > best.fuelAmount) best = f;
+            for (int i = 0; i < found.Count; i++)
+            {
+                if (best == null || found[i].fuelAmount > best.fuelAmount) best = found[i];
             }
             _magicFuel = best;
 
-            try {
-                List<string> names = new List<string>();
-                foreach (Fuel f in found) names.Add(GetItemLabel(f) + " (" + f.fuelAmount + " fuel)");
-                File.AppendAllText(Plugin.LogPath, "Magic fuel items: " + (names.Count == 0 ? "none" : string.Join(", ", names.ToArray()))
-                    + (best != null ? "; spawning " + GetItemLabel(best) : "") + "\n");
-            } catch {}
+            List<string> names = new List<string>();
+            for (int i = 0; i < found.Count; i++)
+            {
+                names.Add(GetItemLabel(found[i]) + " (" + found[i].fuelAmount + " fuel)");
+            }
+            ModLog.WriteLine(Plugin.LogPath,
+                "Magic fuel items: " + (names.Count == 0 ? "none" : string.Join(", ", names.ToArray()))
+                + (best != null ? "; spawning " + GetItemLabel(best) : ""));
 
             return best;
         }
 
-        // The item's display name in the player's language, falling back to the asset name.
         private static string GetItemLabel(Item item)
         {
             if (item == null) return "item";
-            try {
-                if (!string.IsNullOrEmpty(item.nameId)) {
+            try
+            {
+                if (!string.IsNullOrEmpty(item.nameId))
+                {
                     string name = LocalisationSystem.Get(item.nameId);
                     if (!string.IsNullOrEmpty(name)) return name;
                 }
-                if (_itemIdField == null) _itemIdField = typeof(Item).GetField("id", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                if (_itemIdField != null) {
-                    string name = LocalisationSystem.Get("Items/item_name_" + (int)_itemIdField.GetValue(item));
+                if (ItemIdField != null)
+                {
+                    string name = LocalisationSystem.Get("Items/item_name_" + (int)ItemIdField.GetValue(item));
                     if (!string.IsNullOrEmpty(name)) return name;
                 }
-            } catch {}
+            }
+            catch { }
             return item.name;
         }
 
-        private static readonly Dictionary<Type, MethodInfo> _itemInstanceFactories = new Dictionary<Type, MethodInfo>();
-        // Create a fresh ItemInstance from an Item via the game's item factory: a public no-arg method
-        // on Item that returns an ItemInstance, found by signature so obfuscation renames do not
-        // matter. The obfuscator also emits virtual decoys with that exact shape which no subclass
-        // overrides. The real factory is the one the item's own type overrides (Fuel returns a
-        // FuelInstance, Food a FoodInstance); a decoy returns a plain ItemInstance that fuel hosts and
-        // feeders do not accept as fuel or food. Resolved once per item type.
         private static ItemInstance CreateItemInstance(Item item)
         {
             if (item == null) return null;
-            try {
+            try
+            {
                 Type itemType = item.GetType();
                 MethodInfo factory;
-                if (!_itemInstanceFactories.TryGetValue(itemType, out factory)) {
+                if (!_itemInstanceFactories.TryGetValue(itemType, out factory))
+                {
                     factory = FindItemInstanceFactory(itemType);
                     _itemInstanceFactories[itemType] = factory;
                 }
                 if (factory == null) return null;
                 return factory.Invoke(item, null) as ItemInstance;
-            } catch {
+            }
+            catch
+            {
                 return null;
             }
         }
@@ -1336,7 +1512,10 @@ namespace TRStats
         private static MethodInfo FindItemInstanceFactory(Type itemType)
         {
             MethodInfo fallback = null;
-            foreach (MethodInfo m in typeof(Item).GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)) {
+            MethodInfo[] methods = typeof(Item).GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
+            for (int i = 0; i < methods.Length; i++)
+            {
+                MethodInfo m = methods[i];
                 if (m.GetParameters().Length != 0) continue;
                 if (!typeof(ItemInstance).IsAssignableFrom(m.ReturnType)) continue;
                 if (fallback == null) fallback = m;
@@ -1348,90 +1527,83 @@ namespace TRStats
             return fallback;
         }
 
+        private static Crop GetCropFromSetter(CropSetter cropSetter)
+        {
+            if (cropSetter == null) return null;
+            if (!_cropSetterPropResolved)
+            {
+                _cropSetterPropResolved = true;
+                _cropSetterCropProp = FastReflection.FindInstancePropertyOfType(typeof(CropSetter), typeof(Crop));
+            }
+            if (_cropSetterCropProp == null) return null;
+            try { return _cropSetterCropProp.GetValue(cropSetter, null) as Crop; } catch { return null; }
+        }
+
         void InstaGrowAllCrops()
         {
-            try {
+            try
+            {
                 int count = 0;
                 Growable[] growables = FindObjectsOfType<Growable>();
-                foreach (Growable g in growables)
+                for (int i = 0; i < growables.Length; i++)
                 {
-                    if (g != null && !g.grown && !g.isDead)
-                    {
-                        // Get the crop setter to find max growth stage
-                        CropSetter cropSetter = g.cropSetter;
-                        if (cropSetter != null)
-                        {
-                            Crop crop = TRStatsReflection.GetInstancePropertyValueByType<Crop>(cropSetter);
-                            if (crop != null && crop.growingSprites != null)
-                            {
-                                int maxStage = crop.growingSprites.Length - 1;
+                    Growable g = growables[i];
+                    if (g == null || g.grown || g.isDead) continue;
 
-                                // Use reflection to set private _currentGrowState
-                                FieldInfo growStateField = typeof(Growable).GetField("_currentGrowState", BindingFlags.NonPublic | BindingFlags.Instance);
-                                if (growStateField != null)
-                                {
-                                    growStateField.SetValue(g, maxStage);
-                                }
+                    CropSetter cropSetter = g.cropSetter;
+                    if (cropSetter == null) continue;
 
-                                g.grown = true;
-                                g.daysPlanted = crop.daysToGrow;
+                    Crop crop = GetCropFromSetter(cropSetter);
+                    if (crop == null || crop.growingSprites == null || crop.growingSprites.Length == 0) continue;
 
-                                // Make the crop harvestable
-                                try {
-                                    if (cropSetter.harvestable != null)
-                                    {
-                                        cropSetter.harvestable.isHarvestable = true;
-                                    }
-                                } catch { }
+                    int maxStage = crop.growingSprites.Length - 1;
+                    if (GrowableStateField != null) GrowableStateField.SetValue(g, maxStage);
 
-                                // Call SetUniqueCropHarvestable to update visual state
-                                try {
-                                    cropSetter.SetUniqueCropHarvestable();
-                                } catch { }
+                    g.grown = true;
+                    g.daysPlanted = crop.daysToGrow;
 
-                                // Update visuals
-                                try {
-                                    cropSetter.UpdateCropVisual(maxStage);
-                                } catch { }
+                    try { if (cropSetter.harvestable != null) cropSetter.harvestable.isHarvestable = true; } catch { }
+                    try { cropSetter.SetUniqueCropHarvestable(); } catch { }
+                    try { cropSetter.UpdateCropVisual(maxStage); } catch { }
+                    try { g.OnGrow(maxStage); } catch { }
 
-                                // Trigger OnGrow event
-                                try {
-                                    g.OnGrow(maxStage);
-                                } catch { }
-
-                                count++;
-                            }
-                        }
-                    }
+                    count++;
                 }
-                File.AppendAllText(Plugin.LogPath, "Grew " + count + " crops\n");
-            } catch (Exception ex) {
-                File.AppendAllText(Plugin.LogPath, "InstaGrowAllCrops Error: " + ex.Message + "\n");
+
+                string msg = "Grew " + count + " crops.";
+                SetActionStatus(msg);
+                ModLog.WriteLine(Plugin.LogPath, msg);
+            }
+            catch (Exception ex)
+            {
+                SetActionStatus("Insta-grow failed: " + ex.Message);
+                ModLog.WriteErrorThrottled(Plugin.LogPath, "instaGrow", "InstaGrowAllCrops Error: " + ex.Message, 10f);
             }
         }
 
         void ApplyChanges()
         {
-            try {
-                PlayerController player = PlayerController.GetPlayer(1);
-                if (player != null)
-                {
-                    player.speed = 1f * Plugin.PlayerSpeedMultiplier.Value;
-                }
+            try
+            {
+                float speed = 1f * Plugin.PlayerSpeedMultiplier.Value;
+                PlayerController p1 = PlayerController.GetPlayer(1);
+                if (p1 != null) p1.speed = speed;
 
-                PlayerController player2 = PlayerController.GetPlayer(2);
-                if (player2 != null)
-                {
-                    player2.speed = 1f * Plugin.PlayerSpeedMultiplier.Value;
-                }
+                PlayerController p2 = PlayerController.GetPlayer(2);
+                if (p2 != null) p2.speed = speed;
 
-                File.AppendAllText(Plugin.LogPath, "Applied speed: " + Plugin.PlayerSpeedMultiplier.Value + "\n");
                 _serveSpeedEngaged = true;
-                // A user action applies now; do not make them wait for the periodic re-scan.
-                _nextServeSpeedTime = 0f;
-                ApplyServeSpeed();
-            } catch (Exception ex) {
-                File.AppendAllText(Plugin.LogPath, "Apply Error: " + ex.Message + "\n");
+                ApplyServeSpeedToLiveBarworkers((float)Plugin.ServeSpeedSeconds.Value);
+                UpdateInfoText();
+
+                string msg = "Applied speed " + Plugin.PlayerSpeedMultiplier.Value.ToString("F2") + "x.";
+                SetActionStatus(msg);
+                ModLog.WriteLine(Plugin.LogPath, msg);
+            }
+            catch (Exception ex)
+            {
+                SetActionStatus("Apply failed: " + ex.Message);
+                ModLog.WriteErrorThrottled(Plugin.LogPath, "apply", "Apply Error: " + ex.Message, 10f);
             }
         }
 
@@ -1446,128 +1618,46 @@ namespace TRStats
             Plugin.InfiniteWater.Value = false;
             Plugin.ServeSpeedSeconds.Value = 2;
             Plugin.CustomerSpeedMultiplier.Value = 1.0f;
+            Patches.SyncCachedConfig();
 
-            if (_speedSlider != null) _speedSlider.value = 1.0f;
-            if (_capacitySlider != null) _capacitySlider.value = 0;
-            if (_priceSlider != null) _priceSlider.value = 0f;
-            if (_workAvoidSlider != null) _workAvoidSlider.value = 1.0f;
-            if (_infiniteCoalToggle != null) _infiniteCoalToggle.isOn = false;
-            if (_infiniteMagicFuelToggle != null) _infiniteMagicFuelToggle.isOn = false;
-            if (_infiniteWaterToggle != null) _infiniteWaterToggle.isOn = false;
-            if (_serveSpeedSlider != null) _serveSpeedSlider.value = 2;
-            if (_custSpeedSlider != null) _custSpeedSlider.value = 1.0f;
+            // SetValueWithoutNotify avoids firing intermediate onValueChanged callbacks during Reset.
+            if (_speedSlider != null) _speedSlider.SetValueWithoutNotify(1.0f);
+            if (_speedText != null) _speedText.text = "1.00x";
+            if (_capacitySlider != null) _capacitySlider.SetValueWithoutNotify(0);
+            if (_capacityText != null) _capacityText.text = "+0";
+            if (_priceSlider != null) _priceSlider.SetValueWithoutNotify(0f);
+            if (_priceText != null) _priceText.text = "+0%";
+            if (_workAvoidSlider != null) _workAvoidSlider.SetValueWithoutNotify(1.0f);
+            if (_workAvoidText != null) _workAvoidText.text = "1.0x";
+            if (_serveSpeedSlider != null) _serveSpeedSlider.SetValueWithoutNotify(2);
+            if (_serveSpeedText != null) _serveSpeedText.text = "2s";
+            if (_custSpeedSlider != null) _custSpeedSlider.SetValueWithoutNotify(1.0f);
+            if (_custSpeedText != null) _custSpeedText.text = "1.0x";
 
-            // Revert live game state to vanilla. Setting the serve slider above fired
-            // ApplyServeSpeed(2s); undo that by restoring each barworker's captured original timing
-            // and dropping the engaged flag so the game loop stops re-applying it.
+            if (_infiniteCoalToggle != null) _infiniteCoalToggle.SetIsOnWithoutNotify(false);
+            if (_infiniteMagicFuelToggle != null) _infiniteMagicFuelToggle.SetIsOnWithoutNotify(false);
+            if (_infiniteWaterToggle != null) _infiniteWaterToggle.SetIsOnWithoutNotify(false);
+
             _serveSpeedEngaged = false;
             ResetServeSpeed();
+            ResetEmployeeWorkAvoidance();
+            RescaleCurrentlyEatingCustomers(1.0f);
 
-            PlayerController player = PlayerController.GetPlayer(1);
-            if (player != null) player.speed = 1f;
-            // Customer speed multiplier is now 1.0, so the game loop stops scaling customers. Any
-            // already-shortened timers finish out; new customers spawn at the vanilla rate.
+            PlayerController p1 = PlayerController.GetPlayer(1);
+            if (p1 != null) p1.speed = 1f;
+            PlayerController p2 = PlayerController.GetPlayer(2);
+            if (p2 != null) p2.speed = 1f;
 
-            File.AppendAllText(Plugin.LogPath, "Reset to defaults\n");
+            UpdateInfoText();
+            SetActionStatus("Reset all cheats to vanilla defaults.");
+            ModLog.WriteLine(Plugin.LogPath, "Reset to defaults");
         }
-    }
-
-    internal static class TRStatsReflection
-    {
-        private static readonly BindingFlags AnyStatic = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static;
-        private static readonly BindingFlags AnyInstance = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
-
-        public static T FindSingleton<T>() where T : class
-        {
-            Type type = typeof(T);
-
-            foreach (PropertyInfo prop in type.GetProperties(AnyStatic))
-            {
-                if (prop.PropertyType != type || prop.GetIndexParameters().Length != 0) continue;
-                try
-                {
-                    T value = prop.GetValue(null, null) as T;
-                    if (value != null) return value;
-                }
-                catch { }
-            }
-
-            foreach (FieldInfo field in type.GetFields(AnyStatic))
-            {
-                if (field.FieldType != type) continue;
-                try
-                {
-                    T value = field.GetValue(null) as T;
-                    if (value != null) return value;
-                }
-                catch { }
-            }
-
-            return UnityEngine.Object.FindObjectOfType(type) as T;
-        }
-
-        public static T GetInstancePropertyValueByType<T>(object instance) where T : class
-        {
-            if (instance == null) return null;
-
-            foreach (PropertyInfo prop in instance.GetType().GetProperties(AnyInstance))
-            {
-                if (prop.PropertyType != typeof(T) || prop.GetIndexParameters().Length != 0) continue;
-                try
-                {
-                    T value = prop.GetValue(instance, null) as T;
-                    if (value != null) return value;
-                }
-                catch { }
-            }
-
-            return null;
-        }
-
-        public static T GetInstanceFieldValueByType<T>(object instance) where T : class
-        {
-            if (instance == null) return null;
-
-            foreach (FieldInfo field in instance.GetType().GetFields(AnyInstance))
-            {
-                if (field.FieldType != typeof(T)) continue;
-                try
-                {
-                    T value = field.GetValue(instance) as T;
-                    if (value != null) return value;
-                }
-                catch { }
-            }
-
-            return null;
-        }
-
-        public static FieldInfo FindInstanceFieldByType<TOwner, TValue>() where TValue : class
-        {
-            foreach (FieldInfo field in typeof(TOwner).GetFields(AnyInstance))
-            {
-                if (field.FieldType == typeof(TValue)) return field;
-            }
-
-            return null;
-        }
-
-        public static PropertyInfo FindInstancePropertyByType<TOwner, TValue>() where TValue : class
-        {
-            foreach (PropertyInfo prop in typeof(TOwner).GetProperties(AnyInstance))
-            {
-                if (prop.PropertyType == typeof(TValue) && prop.GetIndexParameters().Length == 0) return prop;
-            }
-
-            return null;
-        }
-
     }
 
     public static class PluginInfo
     {
         public const string PLUGIN_GUID = "com.trstats.mod";
         public const string PLUGIN_NAME = "TR Stats";
-        public const string PLUGIN_VERSION = "2.4.0";
+        public const string PLUGIN_VERSION = "2.5.0";
     }
 }
