@@ -36,11 +36,21 @@ Keeps the bar menu stocked and tops off beer taps, service barrels/kegs, and ban
 
 ## Installation
 
-### Prerequisites
+You can install TRTracker either with the optional **8-Bit Chiptune Installer** (one-click automated setup) or **manually via ZIP**. Both are built from source in GitHub Releases.
 
-Install BepInEx 5.x (64-bit) first.
+### Option 1: 8-Bit Chiptune Installer (Optional, One-Click)
 
-#### Installing BepInEx 5.x (64-bit)
+1. Download `TRTracker-Installer-vX.X.X.exe` from [Releases](https://github.com/lolaiur/TRTracker/releases) and run it.
+2. Features:
+   - Auto-detects Steam / Traveler's Rest game directories, installed game version, and BepInEx x64 (with one-click BepInEx 5.4.23.4 x64 setup if missing).
+   - Inspects installed `TR*.dll` versions & SHA-256 hashes, lets you pick which plugins to install, and checks GitHub Releases for newer published versions automatically (while bundling all 5 DLLs offline).
+   - Creates automatic timestamped backups before installing/removing and supports one-click backup restore.
+   - Custom pixel-art tavern UI with animations and live 4-channel NES/GameBoy chiptune music (press `M` or click the speaker icon to mute).
+3. *Windows SmartScreen note:* Until Authenticode code signing is added, Windows SmartScreen may prompt on first run for this open-source `.exe`. Click **More info → Run anyway**, verify its SHA-256 checksum on the release page, or use the Manual ZIP option below.
+
+### Option 2: Manual ZIP Installation
+
+#### Prerequisites — Installing BepInEx 5.x (64-bit)
 
 1. Download **BepInEx 5.4.23.4 x64** from [BepInEx Releases](https://github.com/BepInEx/BepInEx/releases/tag/v5.4.23.4). Get `BepInEx_win_x64_5.4.23.4.zip`. Use the x64 (64-bit) build, not x86.
 2. Extract the ZIP into your Traveler's Rest folder. On Steam the game files live under a `Windows` subfolder, so the layout looks like:
@@ -57,12 +67,11 @@ Install BepInEx 5.x (64-bit) first.
    ```
 3. Run the game once to initialize BepInEx (a console window will appear), then close it.
 
-#### Installing the mods
+#### Installing the mods manually
 
-1. Download the latest release from [Releases](https://github.com/lolaiur/TRTracker/releases).
-2. Extract `TRTracker-vX.X.X.zip`.
-3. Copy the `.dll` files into `Travellers Rest/Windows/BepInEx/plugins/`.
-4. Launch the game. Open the panels with F1 through F5.
+1. Download `TRTracker-vX.X.X.zip` from [Releases](https://github.com/lolaiur/TRTracker/releases).
+2. Extract the `.dll` files into `Travellers Rest/Windows/BepInEx/plugins/`.
+3. Launch the game. Open the panels with F1 through F5.
 
 ## Requirements
 
@@ -79,8 +88,9 @@ All source is in this repository:
 - `Plugins/TRBarrelsPlugin/TRBarrelsPlugin.cs`
 - `Plugins/TRStatsPlugin/TRStatsPlugin.cs` and `Patches.cs`
 - `Plugins/TRAutoloaderPlugin/TRAutoloaderPlugin.cs`
+- `Installer/` and `scripts/build-installer.ps1` (optional standalone 8-bit chiptune Windows installer)
 
-The release DLLs in `build/` are compiled from this source. The version string in each plugin matches its release version.
+The release DLLs in `build/` and the optional `.exe` installer are compiled from this source. The version string in each plugin matches its release version.
 
 ## Building & Testing Locally
 
@@ -102,6 +112,11 @@ These mods reference game assemblies, so you need the game installed to compile 
 2. Or run the obfuscation audit standalone after a game update:
    ```powershell
    .\scripts\audit-obfuscation.ps1
+   ```
+
+3. Or build the optional 8-bit chiptune installer standalone (outputs `dist\TRTracker-Installer.exe`):
+   ```powershell
+   .\scripts\build-installer.ps1
    ```
 
 ## Development

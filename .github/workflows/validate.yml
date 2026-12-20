@@ -29,6 +29,14 @@ jobs:
         test -f Plugins/TRStatsPlugin/TRStatsPlugin.cs || { echo "TRStatsPlugin.cs missing!"; exit 1; }
         test -f Plugins/TRStatsPlugin/Patches.cs || { echo "TRStats Patches.cs missing!"; exit 1; }
         test -f Plugins/TRAutoloaderPlugin/TRAutoloaderPlugin.cs || { echo "TRAutoloaderPlugin.cs missing!"; exit 1; }
+        test -f Installer/Program.cs || { echo "Installer/Program.cs missing!"; exit 1; }
+        test -f Installer/TavernInstallerForm.cs || { echo "Installer/TavernInstallerForm.cs missing!"; exit 1; }
+        test -f Installer/ChiptuneSynth.cs || { echo "Installer/ChiptuneSynth.cs missing!"; exit 1; }
+        test -f Installer/PixelAssets.cs || { echo "Installer/PixelAssets.cs missing!"; exit 1; }
+        test -f Installer/GameScanner.cs || { echo "Installer/GameScanner.cs missing!"; exit 1; }
+        test -f Installer/ReleaseManager.cs || { echo "Installer/ReleaseManager.cs missing!"; exit 1; }
+        test -f Installer/InstallerVersion.cs || { echo "Installer/InstallerVersion.cs missing!"; exit 1; }
+        test -f scripts/build-installer.ps1 || { echo "scripts/build-installer.ps1 missing!"; exit 1; }
         echo "✓ All source files present"
 
     - name: Verify source file versions
@@ -62,3 +70,26 @@ jobs:
 
         echo "DLL sizes:"
         ls -lh build/*.dll
+
+  validate-installer:
+    runs-on: windows-latest
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Build and verify 8-bit installer
+      shell: pwsh
+      run: |
+        .\scripts\build-installer.ps1 -OutputPath "dist\TRTracker-Installer.exe"
+        if (-not (Test-Path "dist\TRTracker-Installer.exe")) {
+          throw "Installer executable was not produced!"
+        }
+        $asm = [System.Reflection.Assembly]::LoadFile((Resolve-Path "dist\TRTracker-Installer.exe").Path)
+        $res = $asm.GetManifestResourceNames()
+        foreach ($dll in @("TRTracker.dll","TRBarrels.dll","TRBar.dll","TRStats.dll","TRAutoloader.dll")) {
+          if ($res -notcontains $dll) {
+            throw "Embedded resource missing from installer: $dll"
+          }
+        }
+        Write-Host "✓ Installer compiled and verified with all 5 embedded plugin DLLs"
