@@ -67,10 +67,8 @@ jobs:
     - name: Build 8-bit chiptune installer
       shell: pwsh
       run: |
-        .\scripts\build-installer.ps1 `
-          -InstallerVersion "$env:INSTALLER_VERSION" `
-          -Version "$env:MOD_VERSION" `
-          -OutputPath "dist\$env:EXE_NAME"
+        & .\scripts\build-installer.ps1 -InstallerVersion "$env:INSTALLER_VERSION" -Version "$env:MOD_VERSION" -OutputPath "dist\$env:EXE_NAME"
+        if ($LASTEXITCODE -ne 0) { throw "build-installer.ps1 failed" }
 
         $exePath = (Resolve-Path "dist\$env:EXE_NAME").Path
         $asm = [System.Reflection.Assembly]::LoadFile($exePath)
@@ -141,13 +139,13 @@ jobs:
           'Built directly from source (`Installer/` and `build/*.dll`) by GitHub Actions. See the [README](https://github.com/__REPO__#readme) for both installation methods.'
         )
 
-        $notes = ($lines -join "`n") `
-          .Replace('__INST_VER__', $env:INSTALLER_VERSION) `
-          .Replace('__MOD_VER__', $env:MOD_VERSION) `
-          .Replace('__SIZE_KB__', "$sizeKb") `
-          .Replace('__SHA256__', $sha256) `
-          .Replace('__EXE_NAME__', $env:EXE_NAME) `
-          .Replace('__REPO__', $env:GITHUB_REPOSITORY)
+        $notes = $lines -join "`n"
+        $notes = $notes.Replace('__INST_VER__', $env:INSTALLER_VERSION)
+        $notes = $notes.Replace('__MOD_VER__', $env:MOD_VERSION)
+        $notes = $notes.Replace('__SIZE_KB__', "$sizeKb")
+        $notes = $notes.Replace('__SHA256__', $sha256)
+        $notes = $notes.Replace('__EXE_NAME__', $env:EXE_NAME)
+        $notes = $notes.Replace('__REPO__', $env:GITHUB_REPOSITORY)
 
         Set-Content -Path "installer_release_notes.md" -Value $notes -Encoding UTF8
         Get-Content "installer_release_notes.md"
@@ -159,11 +157,14 @@ jobs:
       run: |
         $exePath = (Resolve-Path "dist\$env:EXE_NAME").Path
         # Keep --latest=false so the manual mod file ZIP release (vX.Y.Z) always stays GitHub's Latest release.
-        gh release create "$env:TAG_NAME" "$exePath" `
-          --title "TRTracker 8-Bit Installer v$env:INSTALLER_VERSION" `
-          --notes-file "installer_release_notes.md" `
-          --target "$env:GITHUB_SHA" `
-          --latest=false
+        $ghArgs = @(
+          "release", "create", $env:TAG_NAME, $exePath,
+          "--title", "TRTracker 8-Bit Installer v$env:INSTALLER_VERSION",
+          "--notes-file", "installer_release_notes.md",
+          "--target", $env:GITHUB_SHA,
+          "--latest=false"
+        )
+        & gh @ghArgs
         if ($LASTEXITCODE -ne 0) {
           throw "gh release create failed with exit code $LASTEXITCODE"
         }
