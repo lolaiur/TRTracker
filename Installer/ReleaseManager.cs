@@ -18,13 +18,14 @@ namespace TRTrackerInstaller
         public string ZipDownloadUrl;
         public string HtmlUrl;
         public bool IsNewerThanBundled;
+        public string NewerInstallerTag;
         public string ErrorMessage;
     }
 
     internal static class ReleaseManager
     {
         public const string RepoSlug = "lolaiur/TRTracker";
-        public const string LatestReleaseApiUrl = "https://api.github.com/repos/lolaiur/TRTracker/releases/latest";
+        public const string ReleasesApiUrl = "https://api.github.com/repos/lolaiur/TRTracker/releases?per_page=20";
         public const string BepInExVersion = "5.4.23.4";
         public const string BepInExZipUrl = "https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.4/BepInEx_win_x64_5.4.23.4.zip";
 
@@ -41,7 +42,7 @@ namespace TRTrackerInstaller
 
             HttpClient c = new HttpClient();
             c.Timeout = TimeSpan.FromSeconds(25);
-            c.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "TRTracker-Installer/" + InstallerVersion.Current);
+            c.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "TRTracker-Installer/" + InstallerVersion.InstallerAppVersion);
             c.DefaultRequestHeaders.TryAddWithoutValidation("Accept", "application/vnd.github+json");
             return c;
         }
@@ -74,7 +75,8 @@ namespace TRTrackerInstaller
         }
 
         /// <summary>
-        /// Queries GitHub Releases API for the latest published TRTracker release.
+        /// Queries GitHub Releases API for the latest published TRTracker mod file release
+        /// (filtering out separate installer-v* releases so both release tracks stay independent).
         /// Safe to call from a background thread.
         /// </summary>
         public static RemoteReleaseInfo CheckLatestRelease()
@@ -83,7 +85,7 @@ namespace TRTrackerInstaller
             info.Checked = true;
             try
             {
-                HttpResponseMessage resp = Client.GetAsync(LatestReleaseApiUrl).GetAwaiter().GetResult();
+                HttpResponseMessage resp = Client.GetAsync(ReleasesApiUrl).GetAwaiter().GetResult();
                 if (!resp.IsSuccessStatusCode)
                 {
                     info.OnlineOk = false;
@@ -93,36 +95,62 @@ namespace TRTrackerInstaller
 
                 string json = resp.Content.ReadAsStringAsync().GetAwaiter().GetResult();
                 JavaScriptSerializer ser = new JavaScriptSerializer();
-                Dictionary<string, object> root = ser.Deserialize<Dictionary<string, object>>(json);
-                if (root == null)
+                object[] releases = ser.Deserialize<object[]>(json);
+                if (releases == null)
                 {
                     info.OnlineOk = false;
                     info.ErrorMessage = "Invalid JSON";
                     return info;
                 }
 
-                info.OnlineOk = true;
-                info.TagName = GetString(root, "tag_name");
-                info.HtmlUrl = GetString(root, "html_url");
-                info.Version = string.IsNullOrEmpty(info.TagName) ? "" : info.TagName.TrimStart('v', 'V');
-                info.IsNewerThanBundled = GameScanner.CompareSemVer(info.Version, InstallerVersion.Current) > 0;
+                string bestModVer = null;
+                string bestInstVer = InstallerVersion.InstallerAppVersion;
 
-                object assetsObj;
-                if (root.TryGetValue("assets", out assetsObj) && assetsObj is object[])
+                for (int r = 0; r < releases.Length; r++)
                 {
-                    object[] assets = (object[])assetsObj;
-                    for (int i = 0; i < assets.Length; i++)
+                    Dictionary<string, object> rel = releases[r] as Dictionary<string, object>;
+                    if (rel == null) continue;
+                    if (GetBool(rel, "draft") || GetBool(rel, "prerelease")) continue;
+
+                    string tag = GetString(rel, "tag_name");
+                    if (string.IsNullOrEmpty(tag)) continue;
+
+                    // Track separate installer-vX.Y.Z releases independently
+                    if (tag.StartsWith("installer-", StringComparison.OrdinalIgnoreCase))
                     {
-                        Dictionary<string, object> a = assets[i] as Dictionary<string, object>;
-                        if (a == null) continue;
-                        string name = GetString(a, "name");
-                        if (!string.IsNullOrEmpty(name) && name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                        string instVer = tag.Substring("installer-".Length).TrimStart('v', 'V');
+                        if (GameScanner.CompareSemVer(instVer, bestInstVer) > 0)
                         {
-                            info.ZipDownloadUrl = GetString(a, "browser_download_url");
-                            break;
+                            bestInstVer = instVer;
+                            info.NewerInstallerTag = tag;
                         }
+                        continue;
+                    }
+
+                    // Mod file release must expose a .zip asset
+                    string zipUrl = FindAssetUrlByExtension(rel, ".zip");
+                    if (string.IsNullOrEmpty(zipUrl)) continue;
+
+                    string modVer = tag.TrimStart('v', 'V');
+                    if (bestModVer == null || GameScanner.CompareSemVer(modVer, bestModVer) > 0)
+                    {
+                        bestModVer = modVer;
+                        info.TagName = tag;
+                        info.Version = modVer;
+                        info.ZipDownloadUrl = zipUrl;
+                        info.HtmlUrl = GetString(rel, "html_url");
                     }
                 }
+
+                if (bestModVer == null)
+                {
+                    info.OnlineOk = false;
+                    info.ErrorMessage = "No mod ZIP release found";
+                    return info;
+                }
+
+                info.OnlineOk = true;
+                info.IsNewerThanBundled = GameScanner.CompareSemVer(info.Version, InstallerVersion.Current) > 0;
             }
             catch (Exception ex)
             {
@@ -130,6 +158,33 @@ namespace TRTrackerInstaller
                 info.ErrorMessage = ex.Message;
             }
             return info;
+        }
+
+        private static string FindAssetUrlByExtension(Dictionary<string, object> rel, string ext)
+        {
+            object assetsObj;
+            if (rel != null && rel.TryGetValue("assets", out assetsObj) && assetsObj is object[])
+            {
+                object[] assets = (object[])assetsObj;
+                for (int i = 0; i < assets.Length; i++)
+                {
+                    Dictionary<string, object> a = assets[i] as Dictionary<string, object>;
+                    if (a == null) continue;
+                    string name = GetString(a, "name");
+                    if (!string.IsNullOrEmpty(name) && name.EndsWith(ext, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return GetString(a, "browser_download_url");
+                    }
+                }
+            }
+            return string.Empty;
+        }
+
+        private static bool GetBool(Dictionary<string, object> dict, string key)
+        {
+            object val;
+            if (dict != null && dict.TryGetValue(key, out val) && val is bool) return (bool)val;
+            return false;
         }
 
         /// <summary>

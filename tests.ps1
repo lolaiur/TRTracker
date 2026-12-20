@@ -157,6 +157,7 @@ function Test-PostBuild {
     }
 
     Write-Host "`n--- 5. 8-Bit Chiptune Installer Verification ---" -ForegroundColor Cyan
+    Assert-True (Test-Path -LiteralPath (Join-Path $ProjectRoot ".github\workflows\release-installer.yml")) "Found separate installer release workflow .github\workflows\release-installer.yml"
     $InstallerSources = @(
         "Installer\InstallerVersion.cs",
         "Installer\ChiptuneSynth.cs",

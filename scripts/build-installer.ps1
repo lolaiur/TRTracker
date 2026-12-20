@@ -1,4 +1,5 @@
 param(
+    [string]$InstallerVersion = "1.0.0",
     [string]$Version = "",
     [string]$GameVersion = "0.7.7.6.1",
     [string]$OutputPath = "dist\TRTracker-Installer.exe"
@@ -21,6 +22,7 @@ if ([string]::IsNullOrWhiteSpace($Version)) {
     }
 }
 $Version = $Version.TrimStart('v', 'V')
+$InstallerVersion = $InstallerVersion.TrimStart('v', 'V')
 
 # 2. Verify all 5 plugin DLLs exist in build/
 $dllNames = @(
@@ -47,6 +49,7 @@ namespace TRTrackerInstaller
     /// </summary>
     internal static class InstallerVersion
     {
+        public const string InstallerAppVersion = "$InstallerVersion";
         public const string Current = "$Version";
         public const string SupportedGameVersion = "$GameVersion";
     }
@@ -185,7 +188,7 @@ foreach ($dll in $dllNames) {
 }
 $cscArgs += $sources
 
-Write-Host "Building TRTracker 8-Bit Installer v$Version..."
+Write-Host "Building TRTracker 8-Bit Installer v$InstallerVersion (bundled mods v$Version)..."
 & $csc @cscArgs
 if ($LASTEXITCODE -ne 0) {
     throw "csc.exe failed with exit code $LASTEXITCODE"

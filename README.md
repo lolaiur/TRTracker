@@ -8,6 +8,12 @@ A set of BepInEx plugins for Traveler's Rest: live tavern stats, barrel and bar 
 
 ## Supported game version: 0.7.7.6.1
 
+> **Two Ways to Install (Separate Releases):**
+> - **8-Bit Chiptune Installer (Optional, One-Click `.exe`)** → Download from the separate [**Installer Release (`installer-v1.0.0`)**](https://github.com/lolaiur/TRTracker/releases/tag/installer-v1.0.0). Automatically locates Traveler's Rest, installs BepInEx x64 if needed, verifies mod versions, checks GitHub for newer mod releases, and backs up existing mods before updating.
+> - **Manual Mod Files (`.zip` DLLs Only)** → Download from the [**Latest Mod File Release**](https://github.com/lolaiur/TRTracker/releases/latest) (`TRTracker-vX.X.X.zip`) if you prefer copying the DLLs into `BepInEx/plugins/` yourself.
+>
+> *Installer releases (`installer-v*`) and mod file releases (`v*`) are kept completely separate so manual-install users always get a clean DLL-only ZIP on Latest.*
+
 
 <img width="2557" height="972" alt="image" src="https://github.com/user-attachments/assets/3ab57655-5fba-4b39-a70c-d407a53b087f" />
 
@@ -36,19 +42,22 @@ Keeps the bar menu stocked and tops off beer taps, service barrels/kegs, and ban
 
 ## Installation
 
-You can install TRTracker either with the optional **8-Bit Chiptune Installer** (one-click automated setup) or **manually via ZIP**. Both are built from source in GitHub Releases.
+TRTracker provides **two separate release tracks** on the [Releases page](https://github.com/lolaiur/TRTracker/releases):
+- **Installer Releases (`installer-v*`)**: Optional standalone Windows `.exe` for automated one-click setup and live updates.
+- **Mod File Releases (`v*`, marked Latest)**: Pure `.zip` containing only the five plugin `.dll` files for manual installation.
 
 ### Option 1: 8-Bit Chiptune Installer (Optional, One-Click)
 
-1. Download `TRTracker-Installer-vX.X.X.exe` from [Releases](https://github.com/lolaiur/TRTracker/releases) and run it.
-2. Features:
-   - Auto-detects Steam / Traveler's Rest game directories, installed game version, and BepInEx x64 (with one-click BepInEx 5.4.23.4 x64 setup if missing).
-   - Inspects installed `TR*.dll` versions & SHA-256 hashes, lets you pick which plugins to install, and checks GitHub Releases for newer published versions automatically (while bundling all 5 DLLs offline).
-   - Creates automatic timestamped backups before installing/removing and supports one-click backup restore.
-   - Custom pixel-art tavern UI with animations and live 4-channel NES/GameBoy chiptune music (press `M` or click the speaker icon to mute).
-3. *Windows SmartScreen note:* Until Authenticode code signing is added, Windows SmartScreen may prompt on first run for this open-source `.exe`. Click **More info → Run anyway**, verify its SHA-256 checksum on the release page, or use the Manual ZIP option below.
+1. Download `TRTracker-Installer-vX.X.X.exe` from the separate [Installer Release (`installer-v1.0.0`)](https://github.com/lolaiur/TRTracker/releases/tag/installer-v1.0.0) and double-click to run it.
+2. What it does automatically:
+   - **Scans & Detects**: Finds your Steam / Traveler's Rest directory (with a built-in 8-bit folder browser fallback), detects your installed game version, checks whether **BepInEx x64** is installed, and inspects installed `TR*.dll` versions and SHA-256 hashes.
+   - **One-Click BepInEx Setup**: If BepInEx x64 is missing or 32-bit, click **`GET BEPINEX`** to download and extract **BepInEx 5.4.23.4 x64** automatically.
+   - **Offline Bundle + Live GitHub Updater**: Embeds all 5 mod DLLs so it works offline, and automatically checks GitHub for newer mod file releases (`v*`) — click **`CHECK UPD`** anytime to fetch and install newly published mod versions without needing to re-download the installer.
+   - **Safe Backups & Controls**: Select which mods to install, click **`INSTALL / UPDATE`** (creates timestamped backups in `BepInEx/TRModBackups/` and verifies SHA-256 hashes), or use **`RESTORE`**, **`REMOVE`**, and **`PLAY`**.
+   - **Chiptune Music**: Plays an original 4-channel NES/GameBoy medieval tavern loop with live EQ bars — press **`M`** or click the speaker icon in the top-right to mute/unmute anytime.
+3. **Windows SmartScreen Notice**: Because this open-source `.exe` is not yet signed with a commercial Authenticode certificate, Windows SmartScreen may show *"Windows protected your PC"* on first run. Click **More info → Run anyway**, verify its SHA-256 checksum on the release page, or use **Option 2 (Manual ZIP)** below if you prefer not to run an executable.
 
-### Option 2: Manual ZIP Installation
+### Option 2: Manual ZIP Installation (Mod File Release)
 
 #### Prerequisites — Installing BepInEx 5.x (64-bit)
 
@@ -69,7 +78,7 @@ You can install TRTracker either with the optional **8-Bit Chiptune Installer** 
 
 #### Installing the mods manually
 
-1. Download `TRTracker-vX.X.X.zip` from [Releases](https://github.com/lolaiur/TRTracker/releases).
+1. Download `TRTracker-vX.X.X.zip` from the [Latest Mod File Release](https://github.com/lolaiur/TRTracker/releases/latest).
 2. Extract the `.dll` files into `Travellers Rest/Windows/BepInEx/plugins/`.
 3. Launch the game. Open the panels with F1 through F5.
 
@@ -124,8 +133,9 @@ These mods reference game assemblies, so you need the game installed to compile 
 GitHub Actions handle validation, security scanning, and releases:
 
 - **CodeQL Security Scan** runs on every push/PR and weekly.
-- **Validate Code** runs on every push/PR to confirm source files and DLLs are present and versions match.
-- **Create Release** is a manual workflow for tagged releases.
+- **Validate Code** runs on every push/PR to confirm plugin source files, DLLs, versions, and the 8-bit installer all compile and verify cleanly.
+- **Create Mod Release** (`release.yml`) is a manual workflow for tagged mod DLL `.zip` releases (`vX.Y.Z`, marked Latest).
+- **Create Installer Release** (`release-installer.yml`) builds and publishes the separate 8-bit `.exe` installer release (`installer-vX.Y.Z`, `make_latest: false`) via tag push or manual workflow dispatch, with an optional Authenticode signing hook (`SIGN_CERT_BASE64` / `SIGN_CERT_PASSWORD`).
 
 Security scan results are in the [Security tab](https://github.com/lolaiur/TRTracker/security/code-scanning).
 

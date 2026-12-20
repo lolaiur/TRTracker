@@ -1,0 +1,170 @@
+name: Create Installer Release
+
+on:
+  push:
+    tags:
+      - 'installer-v*'
+  workflow_dispatch:
+    inputs:
+      installer_version:
+        description: 'Installer release version (e.g., 1.0.0 — creates tag installer-v1.0.0)'
+        required: true
+        type: string
+
+jobs:
+  release-installer:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+
+    - name: Resolve and validate installer version
+      shell: pwsh
+      run: |
+        if ($env:GITHUB_EVENT_NAME -eq "push") {
+          $tag = $env:GITHUB_REF_NAME
+          if ($tag -notmatch '^installer-v([0-9]+\.[0-9]+\.[0-9]+)$') {
+            throw "Invalid installer tag format: $tag (expected installer-vX.Y.Z)"
+          }
+          $instVer = $Matches[1]
+        } else {
+          $instVer = "${{ github.event.inputs.installer_version }}".Trim().TrimStart('v', 'V')
+          if ($instVer -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') {
+            throw "Invalid installer version format: $instVer (expected X.Y.Z)"
+          }
+          $tag = "installer-v$instVer"
+          git rev-parse $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            throw "Tag $tag already exists!"
+          }
+        }
+
+        $pluginSrc = Get-Content "Plugins\TRTrackerPlugin\TRTrackerPlugin.cs" -Raw
+        if ($pluginSrc -notmatch '\[BepInPlugin\([^,]+,\s*[^,]+,\s*"([0-9]+\.[0-9]+\.[0-9]+)"\)\]') {
+          throw "Could not determine bundled mod version from Plugins\TRTrackerPlugin\TRTrackerPlugin.cs"
+        }
+        $modVer = $Matches[1]
+
+        "INSTALLER_VERSION=$instVer" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+        "TAG_NAME=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+        "MOD_VERSION=$modVer" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+        "EXE_NAME=TRTracker-Installer-v$instVer.exe" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+        Write-Host "Preparing separate installer release $tag (bundling mods v$modVer)..."
+
+    - name: Verify bundled plugin DLLs exist
+      shell: pwsh
+      run: |
+        foreach ($dll in @("TRTracker.dll","TRBarrels.dll","TRBar.dll","TRStats.dll","TRAutoloader.dll")) {
+          if (-not (Test-Path "build\$dll")) { throw "Missing build\$dll" }
+        }
+        Write-Host "✓ All 5 plugin DLLs present"
+
+    - name: Build 8-bit chiptune installer
+      shell: pwsh
+      run: |
+        .\scripts\build-installer.ps1 `
+          -InstallerVersion "$env:INSTALLER_VERSION" `
+          -Version "$env:MOD_VERSION" `
+          -OutputPath "dist\$env:EXE_NAME"
+
+        $exePath = (Resolve-Path "dist\$env:EXE_NAME").Path
+        $asm = [System.Reflection.Assembly]::LoadFile($exePath)
+        $res = $asm.GetManifestResourceNames()
+        foreach ($dll in @("TRTracker.dll","TRBarrels.dll","TRBar.dll","TRStats.dll","TRAutoloader.dll")) {
+          if ($res -notcontains $dll) { throw "Embedded resource missing from installer: $dll" }
+        }
+        Write-Host "✓ Verified all 5 embedded DLLs inside $env:EXE_NAME"
+
+    - name: Sign installer (optional, enabled when SIGN_CERT_BASE64 secret is configured)
+      shell: pwsh
+      env:
+        SIGN_CERT_BASE64: ${{ secrets.SIGN_CERT_BASE64 }}
+        SIGN_CERT_PASSWORD: ${{ secrets.SIGN_CERT_PASSWORD }}
+      run: |
+        if ([string]::IsNullOrWhiteSpace($env:SIGN_CERT_BASE64)) {
+          Write-Host "Skipping Authenticode signing (SIGN_CERT_BASE64 secret not configured)."
+          exit 0
+        }
+        $exePath = (Resolve-Path "dist\$env:EXE_NAME").Path
+        $pfxPath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+        [System.IO.File]::WriteAllBytes($pfxPath, [System.Convert]::FromBase64String($env:SIGN_CERT_BASE64))
+        try {
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $signtool) { throw "signtool.exe not found on runner" }
+          & $signtool.FullName sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /f $pfxPath /p $env:SIGN_CERT_PASSWORD $exePath
+          if ($LASTEXITCODE -ne 0) { throw "signtool.exe failed with exit code $LASTEXITCODE" }
+          Write-Host "✓ Authenticode signature applied to $exePath"
+        } finally {
+          Remove-Item $pfxPath -Force -ErrorAction SilentlyContinue
+        }
+
+    - name: Generate installer release notes
+      shell: pwsh
+      run: |
+        $exePath = (Resolve-Path "dist\$env:EXE_NAME").Path
+        $sha256 = (Get-FileHash $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
+        $sizeKb = [Math]::Round((Get-Item $exePath).Length / 1024.0, 1)
+
+        $template = @'
+## TRTracker 8-Bit Chiptune Installer v__INST_VER__
+
+An **optional** standalone Windows installer for the Traveler's Rest Tracker Mod Suite, released separately from the manual `.zip` mod file releases.
+
+- **Bundled Mod Suite:** v__MOD_VER__ (for Traveler's Rest v0.7.7.6.1 — works completely offline)
+- **Live Mod Updater:** Automatically checks GitHub Releases for newer mod file releases (`v*`) and downloads/installs them directly
+- **Executable Size:** __SIZE_KB__ KB (single standalone `.exe`, zero external dependencies)
+
+### Features
+- **Auto-Detection:** Scans Steam registry, `libraryfolders.vdf`, and common install drives for Traveler's Rest, reads your game version, checks BepInEx x64 architecture, and inspects installed `TR*.dll` versions & SHA-256 hashes.
+- **One-Click BepInEx Setup:** Downloads and installs **BepInEx 5.4.23.4 x64** automatically if missing or 32-bit.
+- **Safe Installs & Rollbacks:** Creates timestamped backups in `BepInEx/TRModBackups/` before every install or removal, verifies SHA-256 hashes after writing, and supports one-click restore and uninstall.
+- **Retro 8-Bit Tavern UI & Chiptune Audio:** 100% custom pixel-art borderless interface with animated foaming mug, flickering hearth & embers, live 4-channel NES/GameBoy chiptune synth (`M` or speaker icon to mute), and an 8-bit in-app folder picker.
+
+### Windows SmartScreen Notice
+Because this is an open-source release without a commercial code-signing certificate yet, Windows SmartScreen may show *"Windows protected your PC"* on first launch:
+1. Click **More info** -> **Run anyway**, **or**
+2. Verify the SHA-256 hash below, **or**
+3. Use the separate **Manual ZIP Release** ([Latest Mod Files](https://github.com/__REPO__/releases/latest)) if you prefer copying DLLs yourself.
+
+### SHA-256 Checksum
+```text
+__SHA256__  __EXE_NAME__
+```
+
+---
+
+Built directly from source (`Installer/` and `build/*.dll`) by GitHub Actions. See the [README](https://github.com/__REPO__#readme) for both installation methods.
+'@
+
+        $notes = $template `
+          .Replace('__INST_VER__', $env:INSTALLER_VERSION) `
+          .Replace('__MOD_VER__', $env:MOD_VERSION) `
+          .Replace('__SIZE_KB__', "$sizeKb") `
+          .Replace('__SHA256__', $sha256) `
+          .Replace('__EXE_NAME__', $env:EXE_NAME) `
+          .Replace('__REPO__', $env:GITHUB_REPOSITORY)
+
+        Set-Content -Path "installer_release_notes.md" -Value $notes -Encoding UTF8
+        Get-Content "installer_release_notes.md"
+
+    - name: Publish separate installer GitHub Release
+      shell: pwsh
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        $exePath = (Resolve-Path "dist\$env:EXE_NAME").Path
+        # Keep --latest=false so the manual mod file ZIP release (vX.Y.Z) always stays GitHub's Latest release.
+        gh release create "$env:TAG_NAME" "$exePath" `
+          --title "TRTracker 8-Bit Installer v$env:INSTALLER_VERSION" `
+          --notes-file "installer_release_notes.md" `
+          --target "$env:GITHUB_SHA" `
+          --latest=false
+        if ($LASTEXITCODE -ne 0) {
+          throw "gh release create failed with exit code $LASTEXITCODE"
+        }
+        Write-Host "✓ Published separate release $env:TAG_NAME"

@@ -1,15 +1,17 @@
 # Changelog
 
-## Unreleased
+## Installer 1.0.0 (`installer-v1.0.0`)
+
+Separate standalone release for the optional **8-Bit Chiptune Windows Installer** (`Installer/`, `scripts/build-installer.ps1`), bundling TRTracker Mods v2.5.1 and kept independent from manual `.zip` mod file releases (`v*`).
 
 ### Added
-- **Optional 8-Bit Chiptune Windows Installer (`Installer/`, `scripts/build-installer.ps1`)**:
-  - Standalone ~281 KB Windows `.exe` built automatically alongside the manual `.zip` in GitHub Releases (manual ZIP installation remains unchanged).
+- **Standalone 8-Bit Chiptune Windows Installer**:
+  - ~282 KB self-contained Windows `.exe` built from source by GitHub Actions (`.github/workflows/release-installer.yml`) on its own `installer-v*` release track (`make_latest: false`, leaving manual `v*` DLL `.zip` releases as GitHub Latest).
   - 100% custom pixel-rendered borderless tavern UI (`380x275` virtual canvas scaled 2x nearest-neighbor) with zero native Windows GUI controls or dialogs (including a built-in 8-bit pixel folder picker).
   - Real-time 4-channel NES/GameBoy procedural chiptune synthesizer (`ChiptuneSynth.cs`, medieval tavern jig + 8-bit UI SFX + live 4-bar EQ visualizer + `M` mute toggle).
   - Pixel-art animations: foaming tavern mug with bubbles, cozy stone hearth with radial glow and rising embers, drifting tavern dust motes, animated progress stripes, celebratory sparkle bursts, and scrolling demoscene marquee.
-  - Full automation: Steam registry + `libraryfolders.vdf` game directory auto-detection, game version detection, BepInEx x64 check and one-click BepInEx 5.4.23.4 x64 installation, non-locking mod version/SHA-256 inspection, live GitHub Releases update check & download (with all 5 DLLs embedded for offline use), automatic timestamped backups, uninstall, and backup restore.
-  - GitHub Actions `release.yml` builds and attaches both `TRTracker-vX.Y.Z.zip` and `TRTracker-Installer-vX.Y.Z.exe` with SHA-256 checksums and an optional secret-gated Authenticode code-signing hook (`SIGN_CERT_BASE64` / `SIGN_CERT_PASSWORD`).
+  - Full automation: Steam registry + `libraryfolders.vdf` game directory auto-detection, game version detection, BepInEx x64 check and one-click BepInEx 5.4.23.4 x64 installation, non-locking mod version/SHA-256 inspection, live GitHub Releases mod update check (filtering `v*` ZIP releases cleanly from `installer-v*` releases), automatic timestamped backups, uninstall, and backup restore.
+  - Optional secret-gated Authenticode code-signing hook (`SIGN_CERT_BASE64` / `SIGN_CERT_PASSWORD`) in `.github/workflows/release-installer.yml`.
 
 ## 2.5.1
 
