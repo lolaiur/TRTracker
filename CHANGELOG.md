@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Optional 8-Bit Chiptune Windows Installer (`Installer/`, `scripts/build-installer.ps1`)**:
+  - Standalone ~281 KB Windows `.exe` built automatically alongside the manual `.zip` in GitHub Releases (manual ZIP installation remains unchanged).
+  - 100% custom pixel-rendered borderless tavern UI (`380x275` virtual canvas scaled 2x nearest-neighbor) with zero native Windows GUI controls or dialogs (including a built-in 8-bit pixel folder picker).
+  - Real-time 4-channel NES/GameBoy procedural chiptune synthesizer (`ChiptuneSynth.cs`, medieval tavern jig + 8-bit UI SFX + live 4-bar EQ visualizer + `M` mute toggle).
+  - Pixel-art animations: foaming tavern mug with bubbles, cozy stone hearth with radial glow and rising embers, drifting tavern dust motes, animated progress stripes, celebratory sparkle bursts, and scrolling demoscene marquee.
+  - Full automation: Steam registry + `libraryfolders.vdf` game directory auto-detection, game version detection, BepInEx x64 check and one-click BepInEx 5.4.23.4 x64 installation, non-locking mod version/SHA-256 inspection, live GitHub Releases update check & download (with all 5 DLLs embedded for offline use), automatic timestamped backups, uninstall, and backup restore.
+  - GitHub Actions `release.yml` builds and attaches both `TRTracker-vX.Y.Z.zip` and `TRTracker-Installer-vX.Y.Z.exe` with SHA-256 checksums and an optional secret-gated Authenticode code-signing hook (`SIGN_CERT_BASE64` / `SIGN_CERT_PASSWORD`).
+
 ## 2.5.1
 
 Supports game version 0.7.7.6.1.

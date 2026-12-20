@@ -4,6 +4,7 @@
 obj/
 bin/
 logs/
+dist/
 
 # IDE
 .vs/

@@ -155,6 +155,38 @@ function Test-PostBuild {
             Assert-True ($HashLocal -eq $HashDeploy) "Deployed BepInEx\plugins\$Dll matches build hash"
         }
     }
+
+    Write-Host "`n--- 5. 8-Bit Chiptune Installer Verification ---" -ForegroundColor Cyan
+    $InstallerSources = @(
+        "Installer\InstallerVersion.cs",
+        "Installer\ChiptuneSynth.cs",
+        "Installer\PixelAssets.cs",
+        "Installer\GameScanner.cs",
+        "Installer\ReleaseManager.cs",
+        "Installer\TavernInstallerForm.cs",
+        "Installer\Program.cs"
+    )
+    foreach ($RelPath in $InstallerSources) {
+        $FullPath = Join-Path $ProjectRoot $RelPath
+        Assert-True (Test-Path -LiteralPath $FullPath) "Found installer source $RelPath"
+        $Code = ((Get-Content -LiteralPath $FullPath) -replace '//.*$', '') -join "`n"
+        # Enforce zero native Windows GUI controls or dialogs anywhere in the installer
+        $HasNativeWidget = ($Code -match '\bnew\s+(Button|CheckBox|TextBox|ProgressBar|Label|ListBox|ComboBox|FolderBrowserDialog|OpenFileDialog)\b' -or $Code -match 'Application\.EnableVisualStyles')
+        Assert-True (-not $HasNativeWidget) "Zero native Windows GUI widgets/dialogs in $RelPath"
+    }
+
+    $InstallerExe = Join-Path $ProjectRoot "dist\TRTracker-Installer.exe"
+    & (Join-Path $ProjectRoot "scripts\build-installer.ps1") -OutputPath $InstallerExe
+    Assert-True ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $InstallerExe)) "8-bit installer compiled to dist\TRTracker-Installer.exe"
+
+    $InstBytes = [System.IO.File]::ReadAllBytes($InstallerExe)
+    Assert-True ($InstBytes.Length -gt 100000 -and $InstBytes[0] -eq 0x4D -and $InstBytes[1] -eq 0x5A) "Installer is a valid PE executable ($($InstBytes.Length) bytes)"
+
+    $InstAsm = [System.Reflection.Assembly]::Load($InstBytes)
+    $ResNames = $InstAsm.GetManifestResourceNames()
+    foreach ($Dll in $ExpectedDlls) {
+        Assert-True ($ResNames -contains $Dll) "Installer embeds $Dll as standalone resource"
+    }
 }
 
 try {
