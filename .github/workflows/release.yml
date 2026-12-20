@@ -1,74 +1,15 @@
-name: Create Release
+name: Create Mod Release
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version (e.g., 1.3.1)'
+        description: 'Mod release version (e.g., 2.5.2)'
         required: true
         type: string
 
 jobs:
-  build-installer:
-    runs-on: windows-latest
-
-    steps:
-    - name: Checkout
-      uses: actions/checkout@v4
-      with:
-        fetch-depth: 0
-
-    - name: Validate version format and tag
-      shell: pwsh
-      run: |
-        $ver = "${{ github.event.inputs.version }}"
-        if ($ver -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$') {
-          throw "Invalid version format: $ver (expected X.Y.Z)"
-        }
-        git rev-parse "v$ver" 2>$null
-        if ($LASTEXITCODE -eq 0) {
-          throw "Tag v$ver already exists!"
-        }
-
-    - name: Build 8-bit chiptune installer
-      shell: pwsh
-      run: |
-        $ver = "${{ github.event.inputs.version }}"
-        .\scripts\build-installer.ps1 -Version $ver -OutputPath "dist\TRTracker-Installer-v$ver.exe"
-
-    - name: Sign installer (optional, enabled when SIGN_CERT_BASE64 secret is configured)
-      shell: pwsh
-      env:
-        SIGN_CERT_BASE64: ${{ secrets.SIGN_CERT_BASE64 }}
-        SIGN_CERT_PASSWORD: ${{ secrets.SIGN_CERT_PASSWORD }}
-      run: |
-        if ([string]::IsNullOrWhiteSpace($env:SIGN_CERT_BASE64)) {
-          Write-Host "Skipping Authenticode signing (SIGN_CERT_BASE64 secret not configured)."
-          exit 0
-        }
-        $ver = "${{ github.event.inputs.version }}"
-        $exePath = (Resolve-Path "dist\TRTracker-Installer-v$ver.exe").Path
-        $pfxPath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
-        [System.IO.File]::WriteAllBytes($pfxPath, [System.Convert]::FromBase64String($env:SIGN_CERT_BASE64))
-        try {
-          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
-          if (-not $signtool) { throw "signtool.exe not found on runner" }
-          & $signtool.FullName sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /f $pfxPath /p $env:SIGN_CERT_PASSWORD $exePath
-          if ($LASTEXITCODE -ne 0) { throw "signtool.exe failed with exit code $LASTEXITCODE" }
-          Write-Host "✓ Authenticode signature applied to $exePath"
-        } finally {
-          Remove-Item $pfxPath -Force -ErrorAction SilentlyContinue
-        }
-
-    - name: Upload installer artifact
-      uses: actions/upload-artifact@v4
-      with:
-        name: trtracker-installer
-        path: dist/TRTracker-Installer-v${{ github.event.inputs.version }}.exe
-        retention-days: 1
-
   release:
-    needs: build-installer
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -85,7 +26,7 @@ jobs:
         VERSION="${{ github.event.inputs.version }}"
         if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
           echo "Invalid version format: $VERSION"
-          echo "Expected format: X.Y.Z (e.g., 1.3.1)"
+          echo "Expected format: X.Y.Z (e.g., 2.5.2)"
           exit 1
         fi
         echo "VERSION=v$VERSION" >> $GITHUB_ENV
@@ -107,12 +48,6 @@ jobs:
         test -f build/TRAutoloader.dll || { echo "TRAutoloader.dll missing!"; exit 1; }
         echo "✓ All DLLs present"
 
-    - name: Download built installer artifact
-      uses: actions/download-artifact@v4
-      with:
-        name: trtracker-installer
-        path: .
-
     - name: Package release
       run: |
         mkdir -p release
@@ -121,10 +56,8 @@ jobs:
         zip -r ../TRTracker-${{ env.VERSION }}.zip *.dll
         cd ..
 
-        test -f TRTracker-Installer-${{ env.VERSION }}.exe || { echo "Installer .exe missing!"; exit 1; }
         echo "Package contents:"
         unzip -l TRTracker-${{ env.VERSION }}.zip
-        ls -lh TRTracker-${{ env.VERSION }}.zip TRTracker-Installer-${{ env.VERSION }}.exe
 
     - name: Build release notes
       run: |
@@ -136,12 +69,11 @@ jobs:
         }
 
         ZIP_SHA=$(sha256sum "TRTracker-${VERSION}.zip" | awk '{print $1}')
-        EXE_SHA=$(sha256sum "TRTracker-Installer-${VERSION}.exe" | awk '{print $1}')
 
         # This version's section of CHANGELOG.md; fall back to commit subjects since the last tag.
         CHANGES=$(awk -v ver="$VERSION_NUM" '$0 == "## " ver {found=1; next} found && /^## / {exit} found {print}' CHANGELOG.md | sed '/./,$!d')
         if [ -z "$CHANGES" ]; then
-          LATEST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
+          LATEST_TAG=$(git describe --tags --match "v[0-9]*" --abbrev=0 2>/dev/null || echo "")
           if [ -n "$LATEST_TAG" ]; then
             CHANGES=$(git log "${LATEST_TAG}..HEAD" --no-merges --pretty='- %s')
           else
@@ -160,33 +92,28 @@ jobs:
           echo "- **TRStats** $(ver Plugins/TRStatsPlugin/TRStatsPlugin.cs) (F4): cheats and gameplay tweaks"
           echo "- **TRAutoloader** $(ver Plugins/TRAutoloaderPlugin/TRAutoloaderPlugin.cs) (F5): automatic food and drink loading"
           echo ""
-          echo "### Option 1: 8-Bit Chiptune Installer (Optional, One-Click)"
+          echo "### Manual Installation (ZIP File Release)"
           echo ""
-          echo "1. Download \`TRTracker-Installer-$VERSION.exe\` and run it."
-          echo "2. It auto-detects your Steam / Traveler's Rest directory, game version, BepInEx x64 (with one-click install if missing), and installed mod versions, checks GitHub for newer releases, and backs up existing mods before updating."
-          echo "3. *Note:* If Windows SmartScreen warns about an unrecognized open-source binary, click **More info -> Run anyway** (or use the Manual ZIP install below). This executable is built transparently from source by GitHub Actions."
-          echo ""
-          echo "### Option 2: Manual ZIP Installation"
-          echo ""
-          echo "1. Install BepInEx 5.4.23.4 x64 (see the README)."
-          echo "2. Download \`TRTracker-$VERSION.zip\` and extract the DLL files."
+          echo "1. Install BepInEx 5.4.23.4 x64 (see the [README](https://github.com/${{ github.repository }}#readme))."
+          echo "2. Download \`TRTracker-$VERSION.zip\` below and extract the DLL files."
           echo "3. Copy them to \`Travellers Rest/Windows/BepInEx/plugins/\`."
           echo "4. Launch the game."
+          echo ""
+          echo "> Prefer an automated one-click setup? Download the separate **8-Bit Chiptune Installer** from the [Releases page](https://github.com/${{ github.repository }}/releases) (\`installer-v*\` tags) — it automatically detects and fetches this release."
           echo ""
           echo "### Changes"
           echo ""
           echo "$CHANGES"
           echo ""
-          echo "### SHA-256 Checksums"
+          echo "### SHA-256 Checksum"
           echo ""
           echo "\`\`\`text"
           echo "$ZIP_SHA  TRTracker-$VERSION.zip"
-          echo "$EXE_SHA  TRTracker-Installer-$VERSION.exe"
           echo "\`\`\`"
           echo ""
           echo "---"
           echo ""
-          echo "These release assets are built directly from the source in this repository. Full history is in [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md)."
+          echo "These DLLs are built from the source in this repository. Full history is in [CHANGELOG.md](https://github.com/${{ github.repository }}/blob/main/CHANGELOG.md)."
         } > release_notes.md
 
         cat release_notes.md
@@ -197,9 +124,8 @@ jobs:
         tag_name: ${{ env.VERSION }}
         name: TRTracker ${{ env.VERSION }}
         body_path: release_notes.md
-        files: |
-          TRTracker-${{ env.VERSION }}.zip
-          TRTracker-Installer-${{ env.VERSION }}.exe
+        files: TRTracker-${{ env.VERSION }}.zip
+        make_latest: true
         draft: false
         prerelease: false
       env:

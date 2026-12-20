@@ -982,7 +982,7 @@ namespace TRTrackerInstaller
             _fb.FillRect(7, 8, 2, 3, lanternCol);
 
             PixelAssets.DrawText(_fb, "TRTRACKER 8-BIT INSTALLER", 14, 7, PixelAssets.GoldBright, 1, true);
-            PixelAssets.DrawText(_fb, "v" + InstallerVersion.Current, 170, 7, PixelAssets.MutedText, 1, true);
+            PixelAssets.DrawText(_fb, "v" + InstallerVersion.InstallerAppVersion, 170, 7, PixelAssets.MutedText, 1, true);
 
             // 4-channel live chiptune EQ box (x=264..312, y=4..15)
             _fb.DrawBevelPanel(264, 4, 48, 12, PixelAssets.PanelInset, PixelAssets.WoodDeepest, PixelAssets.WoodDark, PixelAssets.WoodLight);
