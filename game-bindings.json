@@ -1,0 +1,816 @@
+{
+  "$schema": "TRTracker Game Bindings & Version Manifest",
+  "supportedGameVersion": "0.7.7.7.0",
+  "modSuiteVersion": "2.5.2",
+  "installerVersion": "1.0.0",
+  "bepInExVersion": "5.4.23.4",
+  "bindings": [
+    {
+      "id": "singleton.tavern_manager",
+      "plugins": [
+        "TRTracker",
+        "TRBar",
+        "TRStats"
+      ],
+      "type": "TavernManager",
+      "strategy": "static_field_of_type",
+      "valueType": "TavernManager",
+      "durable": true,
+      "lastObservedSymbol": "BNCMHBHCKOF",
+      "notes": "O(1) static singleton backing field for TavernManager"
+    },
+    {
+      "id": "singleton.tavern_service_manager",
+      "plugins": [
+        "TRTracker"
+      ],
+      "type": "TavernServiceManager",
+      "strategy": "static_field_of_type",
+      "valueType": "TavernServiceManager",
+      "durable": true,
+      "lastObservedSymbol": "BNCMHBHCKOF",
+      "notes": "O(1) static singleton backing field for TavernServiceManager"
+    },
+    {
+      "id": "singleton.tavern_zones_manager",
+      "plugins": [
+        "TRTracker",
+        "TRAutoloader"
+      ],
+      "type": "TavernZonesManager",
+      "strategy": "static_field_of_type",
+      "valueType": "TavernZonesManager",
+      "durable": true,
+      "lastObservedSymbol": "BNCMHBHCKOF",
+      "notes": "O(1) static singleton backing field for TavernZonesManager"
+    },
+    {
+      "id": "singleton.drink_dispensers_manager",
+      "plugins": [
+        "TRBar",
+        "TRAutoloader"
+      ],
+      "type": "DrinkDispensersManager",
+      "strategy": "static_field_of_type",
+      "valueType": "DrinkDispensersManager",
+      "durable": true,
+      "lastObservedSymbol": "BNCMHBHCKOF",
+      "notes": "O(1) static singleton backing field for DrinkDispensersManager"
+    },
+    {
+      "id": "singleton.halloween_event",
+      "plugins": [
+        "TRBar",
+        "TRAutoloader"
+      ],
+      "type": "HalloweenEvent",
+      "strategy": "static_field_of_type",
+      "valueType": "HalloweenEvent",
+      "durable": true,
+      "lastObservedSymbol": "BNCMHBHCKOF",
+      "notes": "O(1) static field check for active Halloween event"
+    },
+    {
+      "id": "singleton.trends",
+      "plugins": [
+        "TRBar",
+        "TRAutoloader"
+      ],
+      "type": "Trends",
+      "strategy": "static_field_of_type",
+      "valueType": "Trends",
+      "durable": true,
+      "lastObservedSymbol": "BNCMHBHCKOF",
+      "notes": "O(1) static singleton backing field for Trends"
+    },
+    {
+      "id": "singleton.common_references",
+      "plugins": [
+        "TRStats"
+      ],
+      "type": "CommonReferences",
+      "strategy": "static_field_of_type",
+      "valueType": "CommonReferences",
+      "durable": true,
+      "lastObservedSymbol": "BNCMHBHCKOF",
+      "notes": "O(1) static singleton backing field for CommonReferences"
+    },
+    {
+      "id": "singleton.barworker",
+      "plugins": [
+        "TRStats"
+      ],
+      "type": "Barworker",
+      "strategy": "static_field_of_type",
+      "valueType": "Barworker",
+      "durable": true,
+      "lastObservedSymbol": "EAAPKNIHDPO",
+      "notes": "O(1) static singleton backing field for Barworker"
+    },
+    {
+      "id": "world.game_date",
+      "plugins": [
+        "TRTracker"
+      ],
+      "type": "WorldTime",
+      "strategy": "static_member_of_type",
+      "valueType": "GameDate",
+      "durable": true,
+      "lastObservedSymbol": "BCEKIGECANN",
+      "notes": "Current in-game date/time property or field on WorldTime"
+    },
+    {
+      "id": "world.total_minutes",
+      "plugins": [
+        "TRBarrels"
+      ],
+      "type": "WorldTime",
+      "strategy": "static_member_of_type",
+      "valueType": "UInt64",
+      "durable": true,
+      "lastObservedSymbol": "CEJJBKIGBAN",
+      "notes": "Absolute world minute counter on WorldTime for aging progress"
+    },
+    {
+      "id": "world.time_controls",
+      "plugins": [
+        "TRTracker"
+      ],
+      "type": "WorldTime",
+      "strategy": "members",
+      "members": [
+        {
+          "kind": "Field",
+          "name": "multiplier"
+        },
+        {
+          "kind": "Method",
+          "name": "SetTimeMultiplier"
+        }
+      ],
+      "durable": false,
+      "lastObservedSymbol": "multiplier, SetTimeMultiplier",
+      "notes": "Time freeze toggle (F9) multiplier controls"
+    },
+    {
+      "id": "tavern.money_and_reputation",
+      "plugins": [
+        "TRTracker",
+        "TRStats"
+      ],
+      "type": "Money",
+      "strategy": "members",
+      "members": [
+        {
+          "kind": "Method",
+          "name": "GetGold"
+        },
+        {
+          "kind": "Method",
+          "name": "GetSilver"
+        },
+        {
+          "kind": "Method",
+          "name": "GetCopper"
+        },
+        {
+          "kind": "Method",
+          "name": "GetPlusPricesSatisfaction"
+        }
+      ],
+      "durable": false,
+      "lastObservedSymbol": "GetGold, GetSilver, GetCopper, GetPlusPricesSatisfaction",
+      "notes": "Direct currency reads and price-satisfaction patch hook"
+    },
+    {
+      "id": "tavern.reputation_api",
+      "plugins": [
+        "TRTracker",
+        "TRStats"
+      ],
+      "type": "TavernReputation",
+      "strategy": "members",
+      "members": [
+        {
+          "kind": "Method",
+          "name": "GetMilestone"
+        },
+        {
+          "kind": "Method",
+          "name": "GetReputationExp"
+        },
+        {
+          "kind": "Method",
+          "name": "GetReputationExpMax"
+        },
+        {
+          "kind": "Method",
+          "name": "GetPerksBonus"
+        }
+      ],
+      "durable": false,
+      "lastObservedSymbol": "GetMilestone, GetReputationExp, GetReputationExpMax, GetPerksBonus",
+      "notes": "XP progress tracking and extra customer capacity perk hook"
+    },
+    {
+      "id": "tavern.open_flag",
+      "plugins": [
+        "TRTracker",
+        "TRBar"
+      ],
+      "type": "TavernManager",
+      "strategy": "members",
+      "members": [
+        {
+          "kind": "Field",
+          "name": "_open"
+        }
+      ],
+      "durable": false,
+      "lastObservedSymbol": "_open",
+      "notes": "Whether the tavern is currently open for service"
+    },
+    {
+      "id": "tavern.heat_level",
+      "plugins": [
+        "TRTracker"
+      ],
+      "type": "TavernManager",
+      "strategy": "instance_property_of_type",
+      "valueType": "HeatLevel",
+      "durable": true,
+      "lastObservedSymbol": "ENEJADCFLAP",
+      "notes": "Obfuscation-resilient TavernManager HeatLevel property"
+    },
+    {
+      "id": "tavern.dirt_level",
+      "plugins": [
+        "TRTracker"
+      ],
+      "type": "TavernManager",
+      "strategy": "instance_property_of_type",
+      "valueType": "DirtLevel",
+      "durable": true,
+      "lastObservedSymbol": "JODJCBPGBII",
+      "notes": "Obfuscation-resilient TavernManager DirtLevel property"
+    },
+    {
+      "id": "food.aging_level",
+      "plugins": [
+        "TRBarrels"
+      ],
+      "type": "FoodInstance",
+      "strategy": "il_property_clamp4",
+      "durable": true,
+      "lastObservedSymbol": "JMEEAMBOEAK",
+      "notes": "Structurally resolved FoodInstance aging stage (0..4) via IL setter clamp detection"
+    },
+    {
+      "id": "food.cached_price",
+      "plugins": [
+        "TRAutoloader"
+      ],
+      "type": "FoodInstance",
+      "strategy": "instance_field_of_type",
+      "valueType": "Price",
+      "durable": true,
+      "lastObservedSymbol": "DKPMJFCPMKC",
+      "notes": "Structurally resolved FoodInstance cached Price field by exact FieldType"
+    },
+    {
+      "id": "item.factory_override",
+      "plugins": [
+        "TRStats",
+        "TRAutoloader"
+      ],
+      "type": "Item",
+      "strategy": "item_factory_override",
+      "subtypes": [
+        "Fuel",
+        "Food"
+      ],
+      "durable": true,
+      "lastObservedSymbol": "Fuel.OHOCFNCCBMA(), Food.OHOCFNCCBMA()",
+      "notes": "Virtual () -> ItemInstance factory method overridden by Fuel and Food (skips BeeByte decoys)"
+    },
+    {
+      "id": "item.clone_override",
+      "plugins": [
+        "TRAutoloader"
+      ],
+      "type": "Item",
+      "strategy": "item_clone_override",
+      "subtypes": [
+        "Food"
+      ],
+      "durable": true,
+      "lastObservedSymbol": "Food.IPPJMDDOEIE(ItemInstance)",
+      "notes": "Virtual (ItemInstance) -> ItemInstance clone method overridden by Food (skips BeeByte decoys)"
+    },
+    {
+      "id": "item.core_fields",
+      "plugins": [
+        "TRBar",
+        "TRBarrels",
+        "TRStats",
+        "TRAutoloader"
+      ],
+      "type": "ItemInstance",
+      "strategy": "members",
+      "members": [
+        {
+          "kind": "Field",
+          "name": "item"
+        }
+      ],
+      "durable": false,
+      "lastObservedSymbol": "item",
+      "notes": "Item reference inside ItemInstance"
+    },
+    {
+      "id": "item.id_and_food",
+      "plugins": [
+        "TRBar",
+        "TRBarrels",
+        "TRStats",
+        "TRAutoloader"
+      ],
+      "type": "Food",
+      "strategy": "members",
+      "members": [
+        {
+          "kind": "Field",
+          "name": "id"
+        },
+        {
+          "kind": "Field",
+          "name": "halloweenFood"
+        }
+      ],
+      "durable": false,
+      "lastObservedSymbol": "id, halloweenFood",
+      "notes": "Numeric item ID and event-special flag"
+    },
+    {
+      "id": "bar.dispensers_and_slots",
+      "plugins": [
+        "TRBar",
+        "TRAutoloader"
+      ],
+      "type": "DrinkDispenser",
+      "strategy": "members",
+      "members": [
+        {
+          "kind": "Field",
+          "name": "slots"
+        },
+        {
+          "kind": "Field",
+          "name": "_spriteColor"
+        },
+        {
+          "kind": "Field",
+          "name": "isBeerTap"
+        },
+        {
+          "kind": "Field",
+          "name": "DrinkDispenserContainerUpdated"
+        }
+      ],
+      "durable": false,
+      "lastObservedSymbol": "slots, _spriteColor, isBeerTap, DrinkDispenserContainerUpdated",
+      "notes": "Tap & service barrel slots, indicator color, and update callback"
+    },
+    {
+      "id": "bar.dispenser_and_banquet_lists",
+      "plugins": [
+        "TRBar",
+        "TRAutoloader"
+      ],
+      "type": "DrinkDispensersManager",
+      "strategy": "members",
+      "members": [
+        {
+          "kind": "Field",
+          "name": "allDrinkDispensers"
+        }
+      ],
+      "durable": false,
+      "lastObservedSymbol": "allDrinkDispensers",
+      "notes": "O(1) active drink dispenser registry"
+    },
+    {
+      "id": "bar.banquet_manager",
+      "plugins": [
+        "TRAutoloader"
+      ],
+      "type": "BanquetDrinksManager",
+      "strategy": "members",
+      "members": [
+        {
+          "kind": "Field",
+          "name": "instance"
+        },
+        {
+          "kind": "Field",
+          "name": "banquetBarrels"
+        }
+      ],
+      "durable": false,
+      "lastObservedSymbol": "instance, banquetBarrels",
+      "notes": "O(1) banquet barrel registry"
+    },
+    {
+      "id": "bar.menu_and_slot_stack",
+      "plugins": [
+        "TRBar",
+        "TRAutoloader"
+      ],
+      "type": "BarMenuInventory",
+      "strategy": "members",
+      "members": [
+        {
+          "kind": "Method",
+          "name": "GetInstance"
+        }
+      ],
+      "durable": false,
+      "lastObservedSymbol": "GetInstance",
+      "notes": "Bar menu inventory singleton accessor"
+    },
+    {
+      "id": "bar.slot_stack",
+      "plugins": [
+        "TRBar",
+        "TRAutoloader"
+      ],
+      "type": "Slot",
+      "strategy": "members",
+      "members": [
+        {
+          "kind": "Property",
+          "name": "Stack"
+        }
+      ],
+      "durable": false,
+      "lastObservedSymbol": "Stack",
+      "notes": "Direct slot stack count property"
+    },
+    {
+      "id": "bar.trends_api",
+      "plugins": [
+        "TRBar",
+        "TRAutoloader"
+      ],
+      "type": "Trends",
+      "strategy": "members",
+      "members": [
+        {
+          "kind": "Method",
+          "name": "HasUnlockedTrends"
+        },
+        {
+          "kind": "Method",
+          "name": "IsTrendingMeal"
+        },
+        {
+          "kind": "Method",
+          "name": "IsUnpopularTrendingMeal"
+        }
+      ],
+      "durable": false,
+      "lastObservedSymbol": "HasUnlockedTrends, IsTrendingMeal, IsUnpopularTrendingMeal",
+      "notes": "Weekly food/drink trend indicators and smart-fill priority"
+    },
+    {
+      "id": "barrels.aging_barrel_and_timer",
+      "plugins": [
+        "TRBarrels"
+      ],
+      "type": "AgingBarrel",
+      "strategy": "members",
+      "members": [
+        {
+          "kind": "Field",
+          "name": "inputSlot"
+        },
+        {
+          "kind": "Field",
+          "name": "timer"
+        },
+        {
+          "kind": "Method",
+          "name": "OnEnable"
+        },
+        {
+          "kind": "Method",
+          "name": "OnDisable"
+        }
+      ],
+      "durable": false,
+      "lastObservedSymbol": "inputSlot, timer, OnEnable, OnDisable",
+      "notes": "Event-driven AgingBarrel registry and slot/timer data"
+    },
+    {
+      "id": "barrels.timer_fields",
+      "plugins": [
+        "TRBarrels"
+      ],
+      "type": "Timer",
+      "strategy": "members",
+      "members": [
+        {
+          "kind": "Field",
+          "name": "totalMinToFinish"
+        },
+        {
+          "kind": "Field",
+          "name": "dateStartedMin"
+        }
+      ],
+      "durable": false,
+      "lastObservedSymbol": "totalMinToFinish, dateStartedMin",
+      "notes": "Barrel aging timer progress calculation"
+    },
+    {
+      "id": "containers.core_api",
+      "plugins": [
+        "TRAutoloader"
+      ],
+      "type": "Container",
+      "strategy": "members",
+      "members": [
+        {
+          "kind": "Method",
+          "name": "CanFitItems"
+        },
+        {
+          "kind": "Method",
+          "name": "AddItemInstances"
+        }
+      ],
+      "durable": false,
+      "lastObservedSymbol": "CanFitItems, AddItemInstances",
+      "notes": "Batched drink & food transfers"
+    },
+    {
+      "id": "containers.placeable_and_ui",
+      "plugins": [
+        "TRAutoloader"
+      ],
+      "type": "ContainerUI",
+      "strategy": "instance_property_of_type",
+      "valueType": "Container",
+      "durable": true,
+      "lastObservedSymbol": "CFFCDOODKEE",
+      "notes": "Open container detection on ContainerUI"
+    },
+    {
+      "id": "containers.ui_placeable",
+      "plugins": [
+        "TRAutoloader"
+      ],
+      "type": "ContainerUI",
+      "strategy": "instance_field_of_type",
+      "valueType": "Placeable",
+      "durable": true,
+      "lastObservedSymbol": "AKAIHMHEEAD",
+      "notes": "Placeable reference on ContainerUI"
+    },
+    {
+      "id": "containers.placeable_keys",
+      "plugins": [
+        "TRAutoloader"
+      ],
+      "type": "Placeable",
+      "strategy": "members",
+      "members": [
+        {
+          "kind": "Field",
+          "name": "guidString"
+        },
+        {
+          "kind": "Method",
+          "name": "get_uniqueId"
+        }
+      ],
+      "durable": false,
+      "lastObservedSymbol": "guidString, get_uniqueId",
+      "notes": "Persistent loader container identification"
+    },
+    {
+      "id": "multiplayer.sync_api",
+      "plugins": [
+        "TRAutoloader"
+      ],
+      "type": "OnlineSlotsManager",
+      "strategy": "members",
+      "members": [
+        {
+          "kind": "Field",
+          "name": "instance"
+        },
+        {
+          "kind": "Method",
+          "name": "SendSlot"
+        }
+      ],
+      "durable": false,
+      "lastObservedSymbol": "instance, SendSlot",
+      "notes": "Multiplayer host slot synchronization after batched refills"
+    },
+    {
+      "id": "stats.customer_eating_hook",
+      "plugins": [
+        "TRStats"
+      ],
+      "type": "CustomerStateBase",
+      "strategy": "instance_field_of_type",
+      "valueType": "Customer",
+      "durable": true,
+      "lastObservedSymbol": "CHDBEDLAEHD",
+      "notes": "Customer reference inside CustomerStateEatingAtTable.EnterState"
+    },
+    {
+      "id": "stats.staff_lifecycle",
+      "plugins": [
+        "TRStats"
+      ],
+      "type": "Employee",
+      "strategy": "members",
+      "members": [
+        {
+          "kind": "Method",
+          "name": "Start"
+        },
+        {
+          "kind": "Method",
+          "name": "OnDestroy"
+        }
+      ],
+      "durable": false,
+      "lastObservedSymbol": "Start, OnDestroy",
+      "notes": "Event-driven live Employee tracking for Work Avoidance"
+    },
+    {
+      "id": "stats.barworker_lifecycle",
+      "plugins": [
+        "TRStats"
+      ],
+      "type": "Barworker",
+      "strategy": "members",
+      "members": [
+        {
+          "kind": "Method",
+          "name": "Start"
+        },
+        {
+          "kind": "Method",
+          "name": "OnDestroy"
+        }
+      ],
+      "durable": false,
+      "lastObservedSymbol": "Start, OnDestroy",
+      "notes": "Event-driven live Barworker tracking for Serve Speed"
+    },
+    {
+      "id": "stats.crop_setter_crop",
+      "plugins": [
+        "TRStats"
+      ],
+      "type": "CropSetter",
+      "strategy": "instance_property_of_type",
+      "valueType": "Crop",
+      "durable": true,
+      "lastObservedSymbol": "PFKODOBJMAP",
+      "notes": "Obfuscation-resilient Crop property on CropSetter for Insta-Grow"
+    },
+    {
+      "id": "stats.growable_and_soil",
+      "plugins": [
+        "TRStats"
+      ],
+      "type": "Growable",
+      "strategy": "members",
+      "members": [
+        {
+          "kind": "Field",
+          "name": "_currentGrowState"
+        }
+      ],
+      "durable": false,
+      "lastObservedSymbol": "_currentGrowState",
+      "notes": "Direct crop growth stage field"
+    },
+    {
+      "id": "stats.crafter_fuel_writers",
+      "plugins": [
+        "TRStats"
+      ],
+      "type": "Crafter",
+      "strategy": "il_fuel_writers",
+      "durable": true,
+      "lastObservedSymbol": "3 target(s): NEMIDFCLFPN, OEIDENLODDM, SetFuel",
+      "notes": "IL-discovered (int, bool) methods writing Crafter.fuel (catches BeeByte copies)"
+    },
+    {
+      "id": "stats.bookstand_fuel_writers",
+      "plugins": [
+        "TRStats"
+      ],
+      "type": "MagicBookStand",
+      "strategy": "il_fuel_writers",
+      "durable": true,
+      "lastObservedSymbol": "1 target(s): SetFuel",
+      "notes": "IL-discovered (int, bool) methods writing MagicBookStand.fuel"
+    },
+    {
+      "id": "stats.well_water_methods",
+      "plugins": [
+        "TRStats"
+      ],
+      "type": "Well",
+      "strategy": "il_well_water",
+      "durable": true,
+      "lastObservedSymbol": "20 target(s): CBBLMKEDGHN, DCAJLNBEJLK, DNEJBPDMFFC, DPKALKKGBBF, FALFCJGHLED, JFJOGLDHHFE, JJNBIAKFBAM, JNNKBAEHHIC, LANKHAENPCF, LDLJDBJAINB, LICPCFCACPJ, MCODHBEHAAK, MEBMFBGFOGN, MFIKFMBHGKD, MouseUp, NIDGKILDBAN, OFFEDBBINGD, OFMJANDHDJL, PAHODJAJGKD, PHHEBOGMKGE",
+      "notes": "IL-discovered Well water methods referencing bucketItem & bucketOfWaterItem"
+    },
+    {
+      "id": "stats.crafter_bucket_return",
+      "plugins": [
+        "TRStats"
+      ],
+      "type": "Crafter",
+      "strategy": "il_crafter_bucket",
+      "durable": true,
+      "lastObservedSymbol": "1 target(s): AJEFEPIGNKB",
+      "notes": "IL-discovered Crafter bucket-return methods referencing PlayerInventory.AddItems"
+    },
+    {
+      "id": "stats.animal_feeders",
+      "plugins": [
+        "TRStats"
+      ],
+      "type": "AnimalFeeder",
+      "strategy": "members",
+      "members": [
+        {
+          "kind": "Method",
+          "name": "CanFillWithWater"
+        },
+        {
+          "kind": "Field",
+          "name": "maxAmount"
+        },
+        {
+          "kind": "Field",
+          "name": "_level"
+        }
+      ],
+      "durable": false,
+      "lastObservedSymbol": "CanFillWithWater, maxAmount, _level",
+      "notes": "Infinite water and one-click animal feeder refill"
+    },
+    {
+      "id": "stats.mine_pool_dict",
+      "plugins": [
+        "TRStats"
+      ],
+      "type": "MinePiecePool",
+      "strategy": "instance_field_of_type",
+      "valueType": "Dictionary`2",
+      "durable": true,
+      "lastObservedSymbol": "EMCIEGBAAOM",
+      "notes": "Obfuscation-resilient pool dictionary field on MinePiecePool"
+    },
+    {
+      "id": "stats.mine_pool_prewarm_flag",
+      "plugins": [
+        "TRStats"
+      ],
+      "type": "MinePiecePool",
+      "strategy": "instance_field_of_type",
+      "valueType": "Boolean",
+      "durable": true,
+      "lastObservedSymbol": "CAADCJHMCHN",
+      "notes": "Obfuscation-resilient prewarm-started bool flag on MinePiecePool"
+    },
+    {
+      "id": "stats.mine_piece_id",
+      "plugins": [
+        "TRStats"
+      ],
+      "type": "MinePiece",
+      "strategy": "members",
+      "members": [
+        {
+          "kind": "Field",
+          "name": "_minePieceID"
+        }
+      ],
+      "durable": false,
+      "lastObservedSymbol": "_minePieceID",
+      "notes": "MinePiece pool key field"
+    }
+  ]
+}

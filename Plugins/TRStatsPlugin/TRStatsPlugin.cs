@@ -194,20 +194,9 @@ namespace TRStats
         private static readonly List<Barworker> _deadBarworkers = new List<Barworker>(4);
         private static readonly List<Employee> _deadEmployees = new List<Employee>(8);
 
-        // Cached reflection members for crop & animal actions (resolved once, never inside loops).
-        private static PropertyInfo _cropSetterCropProp;
-        private static bool _cropSetterPropResolved;
-        private static readonly FieldInfo GrowableStateField =
-            typeof(Growable).GetField("_currentGrowState", BindingFlags.NonPublic | BindingFlags.Instance);
-        private static readonly FieldInfo FeederLevelField =
-            typeof(AnimalFeeder).GetField("_level", BindingFlags.NonPublic | BindingFlags.Instance);
-        private static readonly FieldInfo ItemIdField =
-            typeof(Item).GetField("id", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-
         private const int MaxSpawnQuantity = 999;
         private const int DefaultSpawnQuantity = 10;
         private static Fuel _magicFuel;
-        private static readonly Dictionary<Type, MethodInfo> _itemInstanceFactories = new Dictionary<Type, MethodInfo>();
 
         public static void OnSceneChanged()
         {
@@ -1370,8 +1359,7 @@ namespace TRStats
 
         private static int GetFeederLevel(AnimalFeeder feeder)
         {
-            if (feeder == null || FeederLevelField == null) return 0;
-            try { return (int)FeederLevelField.GetValue(feeder); } catch { return 0; }
+            return GameBindings.GetAnimalFeederLevel(feeder);
         }
 
         void SpawnMagicFuel()
@@ -1484,9 +1472,10 @@ namespace TRStats
                     string name = LocalisationSystem.Get(item.nameId);
                     if (!string.IsNullOrEmpty(name)) return name;
                 }
-                if (ItemIdField != null)
+                int itemId = GameBindings.GetItemId(item);
+                if (itemId >= 0)
                 {
-                    string name = LocalisationSystem.Get("Items/item_name_" + (int)ItemIdField.GetValue(item));
+                    string name = LocalisationSystem.Get("Items/item_name_" + itemId);
                     if (!string.IsNullOrEmpty(name)) return name;
                 }
             }
@@ -1496,53 +1485,12 @@ namespace TRStats
 
         private static ItemInstance CreateItemInstance(Item item)
         {
-            if (item == null) return null;
-            try
-            {
-                Type itemType = item.GetType();
-                MethodInfo factory;
-                if (!_itemInstanceFactories.TryGetValue(itemType, out factory))
-                {
-                    factory = FindItemInstanceFactory(itemType);
-                    _itemInstanceFactories[itemType] = factory;
-                }
-                if (factory == null) return null;
-                return factory.Invoke(item, null) as ItemInstance;
-            }
-            catch
-            {
-                return null;
-            }
-        }
-
-        private static MethodInfo FindItemInstanceFactory(Type itemType)
-        {
-            MethodInfo fallback = null;
-            MethodInfo[] methods = typeof(Item).GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly);
-            for (int i = 0; i < methods.Length; i++)
-            {
-                MethodInfo m = methods[i];
-                if (m.GetParameters().Length != 0) continue;
-                if (!typeof(ItemInstance).IsAssignableFrom(m.ReturnType)) continue;
-                if (fallback == null) fallback = m;
-                if (!m.IsVirtual || itemType == typeof(Item)) continue;
-
-                MethodInfo mostDerived = itemType.GetMethod(m.Name, BindingFlags.Public | BindingFlags.Instance, null, Type.EmptyTypes, null);
-                if (mostDerived != null && mostDerived.DeclaringType != typeof(Item)) return m;
-            }
-            return fallback;
+            return GameBindings.CreateItemInstance(item);
         }
 
         private static Crop GetCropFromSetter(CropSetter cropSetter)
         {
-            if (cropSetter == null) return null;
-            if (!_cropSetterPropResolved)
-            {
-                _cropSetterPropResolved = true;
-                _cropSetterCropProp = FastReflection.FindInstancePropertyOfType(typeof(CropSetter), typeof(Crop));
-            }
-            if (_cropSetterCropProp == null) return null;
-            try { return _cropSetterCropProp.GetValue(cropSetter, null) as Crop; } catch { return null; }
+            return GameBindings.GetCrop(cropSetter);
         }
 
         void InstaGrowAllCrops()
@@ -1563,7 +1511,7 @@ namespace TRStats
                     if (crop == null || crop.growingSprites == null || crop.growingSprites.Length == 0) continue;
 
                     int maxStage = crop.growingSprites.Length - 1;
-                    if (GrowableStateField != null) GrowableStateField.SetValue(g, maxStage);
+                    GameBindings.SetGrowableState(g, maxStage);
 
                     g.grown = true;
                     g.daysPlanted = crop.daysToGrow;
@@ -1664,6 +1612,6 @@ namespace TRStats
     {
         public const string PLUGIN_GUID = "com.trstats.mod";
         public const string PLUGIN_NAME = "TR Stats";
-        public const string PLUGIN_VERSION = "2.5.1";
+        public const string PLUGIN_VERSION = "2.5.2";
     }
 }

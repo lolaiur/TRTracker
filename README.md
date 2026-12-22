@@ -6,7 +6,7 @@
 
 A set of BepInEx plugins for Traveler's Rest: live tavern stats, barrel and bar panels, gameplay cheats, and automated food and drink loading.
 
-## Supported game version: 0.7.7.6.1
+## Supported game version: 0.7.7.7.0
 
 > **Two Ways to Install (Separate Releases):**
 > - **8-Bit Chiptune Installer (Optional, One-Click `.exe`)** → Download from the separate [**Installer Release (`installer-v1.0.0`)**](https://github.com/lolaiur/TRTracker/releases/tag/installer-v1.0.0). Automatically locates Traveler's Rest, installs BepInEx x64 if needed, verifies mod versions, checks GitHub for newer mod releases, and backs up existing mods before updating.
@@ -92,6 +92,8 @@ TRTracker provides **two separate release tracks** on the [Releases page](https:
 All source is in this repository:
 
 - `Shared/TRWindowKit.cs` (shared window chrome, UI layout/dirty-text helpers, fast reflection, and logging)
+- `Shared/TRGameBindings.cs` (centralized durable game-API reflection, structural IL resolvers, and compiled delegates — zero hardcoded obfuscated names)
+- `game-bindings.json` (single referential manifest of all 48 game hooks, durable binding IDs, observed symbols, and version truth table)
 - `Plugins/TRTrackerPlugin/TRTrackerPlugin.cs`
 - `Plugins/TRBarPlugin/TRBarPlugin.cs`
 - `Plugins/TRBarrelsPlugin/TRBarrelsPlugin.cs`
@@ -118,12 +120,18 @@ These mods reference game assemblies, so you need the game installed to compile 
    ```
    This validates source integrity and versions, audits all 43 game assembly hooks via `scripts/audit-obfuscation.ps1`, compiles all five plugins (`build_all_mods.ps1`), syncs them into `build/`, deploys them to `BepInEx/plugins/`, and verifies SHA-256 hashes across local, tracked, and deployed DLLs.
 
-2. Or run the obfuscation audit standalone after a game update:
+2. Or after a **game update**, run the one-command audit & version sync tool:
+   ```powershell
+   .\scripts\sync-game-update.ps1 -ModVersion 2.5.X
+   ```
+   This auto-detects the installed game version, audits all 48 durable binding IDs in `game-bindings.json` against the live `Assembly-CSharp.dll` (auto-reporting any BeeByte renames that self-healed vs any genuine API breaks), updates observed symbols, and synchronizes versions across all 5 plugins, tests, CI workflows, installer, and README.
+
+3. Or run the manifest-driven obfuscation audit standalone:
    ```powershell
    .\scripts\audit-obfuscation.ps1
    ```
 
-3. Or build the optional 8-bit chiptune installer standalone (outputs `dist\TRTracker-Installer.exe`):
+4. Or build the optional 8-bit chiptune installer standalone (outputs `dist\TRTracker-Installer.exe`):
    ```powershell
    .\scripts\build-installer.ps1
    ```

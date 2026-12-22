@@ -13,7 +13,7 @@ using TRShared;
 
 namespace TRBarPlugin
 {
-    [BepInPlugin("com.lolaiur.trbar", "TRBar", "2.5.1")]
+    [BepInPlugin("com.lolaiur.trbar", "TRBar", "2.5.2")]
     [BepInProcess("TravellersRest.exe")]
     public class TRBarPlugin : BaseUnityPlugin
     {
@@ -23,8 +23,8 @@ namespace TRBarPlugin
         void Awake()
         {
             LogPath = Path.Combine(Path.Combine(Paths.GameRootPath, "ModLogs"), "bar_debug.txt");
-            ModLog.Init(LogPath, "TRBar 2.5.1");
-            Logger.LogInfo("TRBar 2.5.1");
+            ModLog.Init(LogPath, "TRBar 2.5.2");
+            Logger.LogInfo("TRBar 2.5.2");
 
             EnsureManager();
 
@@ -107,15 +107,6 @@ namespace TRBarPlugin
         private TavernManager _cachedTavern;
         private DrinkDispensersManager _cachedDispenserMgr;
         private DrinkDispenser[] _fallbackDispensers = new DrinkDispenser[0];
-
-        private static readonly FieldInfo TavernOpenField =
-            typeof(TavernManager).GetField("_open", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
-        private static readonly FieldInfo DispenserSpriteColorField =
-            typeof(DrinkDispenser).GetField("_spriteColor", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
-        private static readonly FieldInfo ItemInstanceItemField =
-            typeof(ItemInstance).GetField("item", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
-        private static readonly FieldInfo ItemIdField =
-            typeof(Item).GetField("id", BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public);
 
         private readonly Dictionary<Item, string> _itemNameCache = new Dictionary<Item, string>(64);
         private readonly Dictionary<int, string> _colorHexCache = new Dictionary<int, string>(16);
@@ -497,7 +488,7 @@ namespace TRBarPlugin
         {
             if (_cachedDispenserMgr == null)
             {
-                _cachedDispenserMgr = FastReflection.GetStaticFieldSingleton<DrinkDispensersManager>();
+                _cachedDispenserMgr = GameBindings.GetDrinkDispensersManager();
             }
             if (_cachedDispenserMgr != null && _cachedDispenserMgr.allDrinkDispensers != null)
             {
@@ -516,22 +507,18 @@ namespace TRBarPlugin
         {
             try
             {
-                // --- 1. Tavern Open State (O(1) cached singleton) ---
-                bool isOpen = false;
-                if (_cachedTavern == null) _cachedTavern = FastReflection.GetStaticFieldSingleton<TavernManager>();
-                if (_cachedTavern != null && TavernOpenField != null)
-                {
-                    isOpen = (bool)TavernOpenField.GetValue(_cachedTavern);
-                }
+                // --- 1. Tavern Open State (O(1) cached singleton via central GameBindings) ---
+                if (_cachedTavern == null) _cachedTavern = GameBindings.GetTavernManager();
+                bool isOpen = GameBindings.IsTavernOpen(_cachedTavern);
 
                 // O(1) static-field checks — zero FindObjectOfType scans.
-                bool halloweenActive = FastReflection.GetStaticFieldSingleton<HalloweenEvent>() != null;
+                bool halloweenActive = GameBindings.GetHalloweenEvent() != null;
                 Trends trends = null;
                 try
                 {
                     if (Trends.HasUnlockedTrends())
                     {
-                        trends = FastReflection.GetStaticFieldSingleton<Trends>();
+                        trends = GameBindings.GetTrends();
                     }
                 }
                 catch { }
@@ -821,12 +808,10 @@ namespace TRBarPlugin
 
         private string GetDispenserColorHex(DrinkDispenser dispenser)
         {
-            if (dispenser == null || DispenserSpriteColorField == null) return "#FFFFFF";
+            SpriteColor sc;
+            if (!GameBindings.TryGetDispenserSpriteColor(dispenser, out sc)) return "#FFFFFF";
             try
             {
-                object raw = DispenserSpriteColorField.GetValue(dispenser);
-                if (!(raw is SpriteColor)) return "#FFFFFF";
-                SpriteColor sc = (SpriteColor)raw;
                 Color32 c32 = sc.color;
                 int rgbKey = (c32.r << 16) | (c32.g << 8) | c32.b;
                 string hex;
@@ -845,8 +830,7 @@ namespace TRBarPlugin
 
         private static Item GetItemDef(ItemInstance instance)
         {
-            if (instance == null || ItemInstanceItemField == null) return null;
-            try { return ItemInstanceItemField.GetValue(instance) as Item; } catch { return null; }
+            return GameBindings.GetInstanceItem(instance);
         }
 
         private string GetCachedItemName(Item itemObj, ItemInstance instance)
@@ -874,10 +858,10 @@ namespace TRBarPlugin
                     {
                         name = LocalisationSystem.Get(itemObj.nameId);
                     }
-                    if (string.IsNullOrEmpty(name) && ItemIdField != null)
+                    if (string.IsNullOrEmpty(name))
                     {
-                        int idVal = (int)ItemIdField.GetValue(itemObj);
-                        name = LocalisationSystem.Get("Items/item_name_" + idVal);
+                        int idVal = GameBindings.GetItemId(itemObj);
+                        if (idVal >= 0) name = LocalisationSystem.Get("Items/item_name_" + idVal);
                     }
                 }
                 catch { }

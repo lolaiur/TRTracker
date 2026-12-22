@@ -15,10 +15,11 @@ $ProjectRoot = $PSScriptRoot
 $PluginsDir = Join-Path $ProjectRoot "Plugins"
 $DllDir = Join-Path $ProjectRoot "dll"
 $BuildDir = Join-Path $ProjectRoot "build"
-$ExpectedVersion = "2.5.1"
+$ExpectedVersion = "2.5.2"
 
 $SourceFiles = @(
     "Shared\TRWindowKit.cs",
+    "Shared\TRGameBindings.cs",
     "Plugins\TRTrackerPlugin\TRTrackerPlugin.cs",
     "Plugins\TRBarrelsPlugin\TRBarrelsPlugin.cs",
     "Plugins\TRBarPlugin\TRBarPlugin.cs",
@@ -63,6 +64,21 @@ function Test-PreBuild {
     foreach ($Check in $VersionChecks) {
         $Content = Get-Content -LiteralPath (Join-Path $ProjectRoot $Check.File) -Raw
         Assert-True ($Content -match $Check.Pattern) "Version $ExpectedVersion verified in $($Check.File)"
+    }
+
+    # Check game-bindings.json manifest exists and matches expected version
+    $ManifestPath = Join-Path $ProjectRoot "game-bindings.json"
+    Assert-True (Test-Path -LiteralPath $ManifestPath) "Found central referential bindings manifest game-bindings.json"
+    $Manifest = Get-Content -LiteralPath $ManifestPath -Raw | ConvertFrom-Json
+    Assert-True ($Manifest.modSuiteVersion -eq $ExpectedVersion) "game-bindings.json modSuiteVersion ($($Manifest.modSuiteVersion)) matches $ExpectedVersion"
+    Assert-True (@($Manifest.bindings).Count -ge 40) "game-bindings.json tracks $(@($Manifest.bindings).Count) durable bindings"
+    Assert-True (Test-Path -LiteralPath (Join-Path $ProjectRoot "scripts\sync-game-update.ps1")) "Found one-command update tool scripts\sync-game-update.ps1"
+
+    # Ensure zero hardcoded BeeByte obfuscated identifiers leak into any C# source file
+    foreach ($RelPath in $SourceFiles) {
+        $CodeNoComments = ((Get-Content -LiteralPath (Join-Path $ProjectRoot $RelPath)) -replace '//.*$', '') -join "`n"
+        $HasHardcodedObf = ($CodeNoComments -cmatch '\b(FGAHADLHIDO|CFFANFCMBPL|JBLCDOEDODA|KEPEKHAMHBI|JMEEAMBOEAK|DKPMJFCPMKC)\b')
+        Assert-True (-not $HasHardcodedObf) "No hardcoded obfuscated identifiers in $RelPath"
     }
 
     # Check CI validate.yml matches expected version

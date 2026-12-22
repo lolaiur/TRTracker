@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.5.2
+
+Supports game version 0.7.7.7.0. Introduces a centralized durable game-binding layer and referential bindings manifest so future game updates auto-heal across BeeByte obfuscation renames and can be audited/synced from one place.
+
+### Game 0.7.7.7.0 Compatibility & Durable Update Architecture
+- **Central Game Bindings Hub (`Shared/TRGameBindings.cs`)**: Consolidated all game-assembly reflection, singleton accessors, compiled delegates, and structural IL patch-target finders out of individual plugins into one shared `TRShared.GameBindings` class. Eliminated ~800 lines of duplicated per-plugin reflection and removed **all** hardcoded BeeByte obfuscated identifier strings (`FGAHADLHIDO`, `CFFANFCMBPL`, etc.) from plugin code.
+  - `FoodInstance` aging level (`food.aging_level`, renamed `FGAHADLHIDO` -> `JMEEAMBOEAK` in 0.7.7.7.0) now resolves purely by structural IL clamp detection (setter clamps at 4 without 5).
+  - `FoodInstance` cached price (`food.cached_price`, renamed `CFFANFCMBPL` -> `DKPMJFCPMKC` in 0.7.7.7.0) now resolves purely by exact `FieldType == typeof(Price)`.
+  - `Item` factory & clone methods (`item.factory_override`, `item.clone_override`) now check concrete subclass virtual overrides to bypass BeeByte decoy overloads cleanly.
+- **Referential Bindings Manifest (`game-bindings.json`)**: Single source of truth tracking `supportedGameVersion`, `modSuiteVersion`, `installerVersion`, and all **48 semantic game binding IDs** (26 auto-healing durable bindings + 22 un-obfuscated public/Unity APIs) with affected plugins, resolution strategies, and last-observed symbol names.
+- **Manifest-Driven Auditor (`scripts/audit-obfuscation.ps1`)**: Rewritten to read `game-bindings.json` dynamically, report exact resolved symbols per durable ID, distinguish `[HEALED]` auto-adapted renames from genuine `[BROKEN]` API changes, and optionally refresh `lastObservedSymbol` (`-WriteObserved`).
+- **One-Command Update Sync (`scripts/sync-game-update.ps1`)**: Auto-detects newly downloaded game versions (reading `level1` before `Player.log`), runs the live assembly audit, updates `game-bindings.json`, and synchronizes game/mod versions across all 5 plugins, `tests.ps1`, CI workflows, installer metadata, and `README.md` in one step.
+- **Installer (`Installer/GameScanner.cs`)**: Updated game version detection to inspect `TravellersRest_Data/level1` before `Player.log` (skipping the `0.4.4.4` default literal) so fresh Steam updates are detected immediately before launching the game.
+- **Test Suite (`tests.ps1`)**: Added automated regression checks verifying `game-bindings.json`, `Shared/TRGameBindings.cs`, `scripts/sync-game-update.ps1`, and enforcing zero hardcoded BeeByte obfuscated identifiers across all C# sources.
+
 ## Installer 1.0.0 (`installer-v1.0.0`)
 
 Separate standalone release for the optional **8-Bit Chiptune Windows Installer** (`Installer/`, `scripts/build-installer.ps1`), bundling TRTracker Mods v2.5.1 and kept independent from manual `.zip` mod file releases (`v*`).

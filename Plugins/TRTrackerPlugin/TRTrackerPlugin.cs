@@ -13,7 +13,7 @@ using TRShared;
 
 namespace TRTracker
 {
-    [BepInPlugin("com.lolaiur.trtracker", "Tavern Tracker", "2.5.1")]
+    [BepInPlugin("com.lolaiur.trtracker", "Tavern Tracker", "2.5.2")]
     [BepInProcess("TravellersRest.exe")]
     public class TRTrackerPlugin : BaseUnityPlugin
     {
@@ -27,8 +27,8 @@ namespace TRTracker
         {
             Instance = this;
             LogPath = Path.Combine(Path.Combine(Paths.GameRootPath, "ModLogs"), "tracker_debug.txt");
-            ModLog.Init(LogPath, "TRTracker 2.5.1");
-            Logger.LogInfo("TRTracker 2.5.1");
+            ModLog.Init(LogPath, "TRTracker 2.5.2");
+            Logger.LogInfo("TRTracker 2.5.2");
 
             EnsureManagerForScene(SceneManager.GetActiveScene().name);
 
@@ -696,17 +696,6 @@ namespace TRTracker
 
     public static class TRTrackerPatch
     {
-        private static bool _membersResolved;
-        private static Func<GameDate> _getGameDate;
-        private static FieldInfo _gameDateField;
-        private static PropertyInfo _gameDateProp;
-
-        private static FieldInfo _openField;
-        private static Func<TavernManager, HeatLevel> _getHeatLevel;
-        private static PropertyInfo _heatProp;
-        private static Func<TavernManager, DirtLevel> _getDirtLevel;
-        private static PropertyInfo _dirtProp;
-
         private static TavernManager _cachedTavern;
         private static TavernServiceManager _cachedService;
         private static TavernZonesManager _cachedZones;
@@ -724,79 +713,6 @@ namespace TRTracker
             _cachedTavern = null;
             _cachedService = null;
             _cachedZones = null;
-        }
-
-        private static void EnsureMembersResolved()
-        {
-            if (_membersResolved) return;
-            _membersResolved = true;
-
-            // Resolve WorldTime's static GameDate getter once and bind a typed delegate for zero boxing.
-            _gameDateProp = FastReflection.FindStaticPropertyOfType(typeof(WorldTime), typeof(GameDate));
-            if (_gameDateProp != null)
-            {
-                try
-                {
-                    MethodInfo getter = _gameDateProp.GetGetMethod(true);
-                    if (getter != null)
-                    {
-                        _getGameDate = (Func<GameDate>)Delegate.CreateDelegate(typeof(Func<GameDate>), getter);
-                    }
-                }
-                catch { }
-            }
-            if (_getGameDate == null)
-            {
-                _gameDateField = FastReflection.FindStaticFieldOfType(typeof(WorldTime), typeof(GameDate));
-            }
-
-            _openField = typeof(TavernManager).GetField("_open", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-
-            _heatProp = FastReflection.FindInstancePropertyOfType(typeof(TavernManager), typeof(HeatLevel));
-            if (_heatProp != null)
-            {
-                try
-                {
-                    MethodInfo getter = _heatProp.GetGetMethod(true);
-                    if (getter != null)
-                    {
-                        _getHeatLevel = (Func<TavernManager, HeatLevel>)Delegate.CreateDelegate(typeof(Func<TavernManager, HeatLevel>), getter);
-                    }
-                }
-                catch { }
-            }
-
-            _dirtProp = FastReflection.FindInstancePropertyOfType(typeof(TavernManager), typeof(DirtLevel));
-            if (_dirtProp != null)
-            {
-                try
-                {
-                    MethodInfo getter = _dirtProp.GetGetMethod(true);
-                    if (getter != null)
-                    {
-                        _getDirtLevel = (Func<TavernManager, DirtLevel>)Delegate.CreateDelegate(typeof(Func<TavernManager, DirtLevel>), getter);
-                    }
-                }
-                catch { }
-            }
-        }
-
-        private static bool TryGetGameDate(out GameDate date)
-        {
-            if (_getGameDate != null)
-            {
-                try { date = _getGameDate(); return true; } catch { }
-            }
-            if (_gameDateProp != null)
-            {
-                try { date = (GameDate)_gameDateProp.GetValue(null, null); return true; } catch { }
-            }
-            if (_gameDateField != null)
-            {
-                try { date = (GameDate)_gameDateField.GetValue(null); return true; } catch { }
-            }
-            date = default(GameDate);
-            return false;
         }
 
         private static string GetSeasonName(Season s)
@@ -881,21 +797,21 @@ namespace TRTracker
         private static TavernManager GetTavernManager()
         {
             if (_cachedTavern != null) return _cachedTavern;
-            _cachedTavern = FastReflection.GetStaticFieldSingleton<TavernManager>();
+            _cachedTavern = GameBindings.GetTavernManager();
             return _cachedTavern;
         }
 
         private static TavernServiceManager GetServiceManager()
         {
             if (_cachedService != null) return _cachedService;
-            _cachedService = FastReflection.GetStaticFieldSingleton<TavernServiceManager>();
+            _cachedService = GameBindings.GetTavernServiceManager();
             return _cachedService;
         }
 
         private static TavernZonesManager GetZonesManager()
         {
             if (_cachedZones != null) return _cachedZones;
-            _cachedZones = FastReflection.GetStaticFieldSingleton<TavernZonesManager>();
+            _cachedZones = GameBindings.GetTavernZonesManager();
             return _cachedZones;
         }
 
@@ -903,17 +819,10 @@ namespace TRTracker
         {
             if (TrackerManager.UI == null || TrackerManager.UI.MainText == null || !TrackerManager.UI.MainText.gameObject.activeInHierarchy) return;
 
-            EnsureMembersResolved();
-
             TavernManager tm = GetTavernManager();
             if (tm == null) return;
 
-            bool isOpen = false;
-            if (_openField != null)
-            {
-                try { isOpen = (bool)_openField.GetValue(tm); } catch { }
-            }
-
+            bool isOpen = GameBindings.IsTavernOpen(tm);
             Gather(tm, isOpen);
         }
 
@@ -922,7 +831,7 @@ namespace TRTracker
             try
             {
                 GameDate date;
-                if (!TryGetGameDate(out date)) return;
+                if (!GameBindings.TryGetGameDate(out date)) return;
 
                 string seasonName = GetSeasonName(date.season);
                 string dayShort = GetDayShortName(date.day);
@@ -958,24 +867,18 @@ namespace TRTracker
 
                 string heatName = "Unknown";
                 string heatColor = "white";
-                if (_getHeatLevel != null)
+                HeatLevel heatVal;
+                if (GameBindings.TryGetHeatLevel(tm, out heatVal))
                 {
-                    GetHeatDisplay(_getHeatLevel(tm), out heatName, out heatColor);
-                }
-                else if (_heatProp != null)
-                {
-                    GetHeatDisplay((HeatLevel)_heatProp.GetValue(tm, null), out heatName, out heatColor);
+                    GetHeatDisplay(heatVal, out heatName, out heatColor);
                 }
 
                 string dirtName = "Unknown";
                 string dirtColor = "white";
-                if (_getDirtLevel != null)
+                DirtLevel dirtVal;
+                if (GameBindings.TryGetDirtLevel(tm, out dirtVal))
                 {
-                    GetDirtDisplay(_getDirtLevel(tm), out dirtName, out dirtColor);
-                }
-                else if (_dirtProp != null)
-                {
-                    GetDirtDisplay((DirtLevel)_dirtProp.GetValue(tm, null), out dirtName, out dirtColor);
+                    GetDirtDisplay(dirtVal, out dirtName, out dirtColor);
                 }
 
                 bool hasZone = false;

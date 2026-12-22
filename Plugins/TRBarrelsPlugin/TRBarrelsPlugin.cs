@@ -14,7 +14,7 @@ using TRShared;
 
 namespace TRBarrels
 {
-    [BepInPlugin("com.lolaiur.trbarrels", "Tavern Barrels", "2.5.1")]
+    [BepInPlugin("com.lolaiur.trbarrels", "Tavern Barrels", "2.5.2")]
     [BepInProcess("TravellersRest.exe")]
     public class TRBarrelsPlugin : BaseUnityPlugin
     {
@@ -28,8 +28,8 @@ namespace TRBarrels
         {
             Instance = this;
             LogPath = Path.Combine(Path.Combine(Paths.GameRootPath, "ModLogs"), "barrels_debug.txt");
-            ModLog.Init(LogPath, "TRBarrels 2.5.1");
-            Logger.LogInfo("TRBarrels 2.5.1");
+            ModLog.Init(LogPath, "TRBarrels 2.5.2");
+            Logger.LogInfo("TRBarrels 2.5.2");
 
             try
             {
@@ -452,119 +452,6 @@ namespace TRBarrels
         }
     }
 
-    // Resolves FoodInstance's obfuscated aging-level member once and compiles it into a delegate
-    // for zero-boxing hot-path reads. Checks the 0.7.7.6 name (FGAHADLHIDO) first, then falls back
-    // to structural IL detection (the int property whose setter clamps at 4, distinguishing it from
-    // quality which clamps at 5) so future obfuscation passes keep working automatically.
-    internal static class AgingLevelAccessor
-    {
-        private const string KnownAgingMember = "FGAHADLHIDO";
-
-        private static bool _resolved;
-        private static Func<FoodInstance, int> _getterDelegate;
-        private static PropertyInfo _prop;
-        private static FieldInfo _field;
-
-        public static int GetAgingLevel(FoodInstance food)
-        {
-            if (food == null) return -1;
-            if (!_resolved) Resolve();
-
-            if (_getterDelegate != null)
-            {
-                try { return _getterDelegate(food); } catch { }
-            }
-            if (_prop != null)
-            {
-                try { return (int)_prop.GetValue(food, null); } catch { }
-            }
-            if (_field != null)
-            {
-                try { return (int)_field.GetValue(food); } catch { }
-            }
-            return -1;
-        }
-
-        private static void Resolve()
-        {
-            _resolved = true;
-            Type t = typeof(FoodInstance);
-            BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly;
-
-            // 1. Direct known name (0.7.7.6: FGAHADLHIDO).
-            PropertyInfo knownProp = t.GetProperty(KnownAgingMember, flags);
-            if (knownProp != null && knownProp.PropertyType == typeof(int) && knownProp.GetGetMethod(true) != null)
-            {
-                BindProperty(knownProp);
-                return;
-            }
-            FieldInfo knownField = t.GetField(KnownAgingMember, flags);
-            if (knownField != null && knownField.FieldType == typeof(int))
-            {
-                _field = knownField;
-                return;
-            }
-
-            // 2. Obfuscation-resilient fallback: AgingLevel's setter clamps value > 4 (ldc.i4.4 = 0x1A)
-            //    without loading 5 (ldc.i4.5 = 0x1B, which belongs to quality 0..5).
-            PropertyInfo[] props = t.GetProperties(flags);
-            for (int i = 0; i < props.Length; i++)
-            {
-                PropertyInfo p = props[i];
-                if (p.PropertyType != typeof(int) || p.GetIndexParameters().Length != 0) continue;
-                MethodInfo getter = p.GetGetMethod(true);
-                MethodInfo setter = p.GetSetMethod(true);
-                if (getter == null || setter == null) continue;
-
-                if (SetterClampsAtFourOnly(setter))
-                {
-                    BindProperty(p);
-                    ModLog.WriteLine(TRBarrelsPlugin.LogPath, "Resolved aging-level property dynamically: " + p.Name);
-                    return;
-                }
-            }
-        }
-
-        private static void BindProperty(PropertyInfo prop)
-        {
-            _prop = prop;
-            try
-            {
-                MethodInfo getter = prop.GetGetMethod(true);
-                if (getter != null)
-                {
-                    _getterDelegate = (Func<FoodInstance, int>)Delegate.CreateDelegate(typeof(Func<FoodInstance, int>), getter);
-                }
-            }
-            catch { }
-        }
-
-        private static bool SetterClampsAtFourOnly(MethodInfo setter)
-        {
-            try
-            {
-                MethodBody body = setter.GetMethodBody();
-                if (body == null) return false;
-                byte[] il = body.GetILAsByteArray();
-                if (il == null || il.Length == 0 || il.Length > 48) return false;
-
-                bool hasFour = false;
-                bool hasFive = false;
-                for (int i = 0; i < il.Length; i++)
-                {
-                    byte op = il[i];
-                    if (op == 0x1A) hasFour = true;      // ldc.i4.4
-                    else if (op == 0x1B) hasFive = true; // ldc.i4.5
-                }
-                return hasFour && !hasFive;
-            }
-            catch
-            {
-                return false;
-            }
-        }
-    }
-
     public class BarrelManager : MonoBehaviour
     {
         public Text SummaryText;
@@ -592,16 +479,6 @@ namespace TRBarrels
         private string _lastTime;
 
         private readonly Dictionary<Item, string> _itemNameCache = new Dictionary<Item, string>(64);
-
-        private static readonly FieldInfo ItemInstanceItemField =
-            typeof(ItemInstance).GetField("item", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-        private static readonly FieldInfo ItemIdField =
-            typeof(Item).GetField("id", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-
-        private static bool _worldMinuteResolved;
-        private static Func<ulong> _getWorldMinute;
-        private static PropertyInfo _worldMinuteProp;
-        private static FieldInfo _worldMinuteField;
 
         private class BarrelEntry
         {
@@ -657,45 +534,6 @@ namespace TRBarrels
             UpdateList();
         }
 
-        private static ulong GetCurrentWorldMinute()
-        {
-            if (!_worldMinuteResolved)
-            {
-                _worldMinuteResolved = true;
-                _worldMinuteProp = FastReflection.FindStaticPropertyOfType(typeof(WorldTime), typeof(ulong));
-                if (_worldMinuteProp != null)
-                {
-                    try
-                    {
-                        MethodInfo getter = _worldMinuteProp.GetGetMethod(true);
-                        if (getter != null)
-                        {
-                            _getWorldMinute = (Func<ulong>)Delegate.CreateDelegate(typeof(Func<ulong>), getter);
-                        }
-                    }
-                    catch { }
-                }
-                if (_getWorldMinute == null)
-                {
-                    _worldMinuteField = FastReflection.FindStaticFieldOfType(typeof(WorldTime), typeof(ulong));
-                }
-            }
-
-            if (_getWorldMinute != null)
-            {
-                try { return _getWorldMinute(); } catch { }
-            }
-            if (_worldMinuteProp != null)
-            {
-                try { return (ulong)_worldMinuteProp.GetValue(null, null); } catch { }
-            }
-            if (_worldMinuteField != null)
-            {
-                try { return (ulong)_worldMinuteField.GetValue(null); } catch { }
-            }
-            return 0UL;
-        }
-
         private BarrelEntry AcquireEntry(int poolIndex)
         {
             if (poolIndex < _entryPool.Count) return _entryPool[poolIndex];
@@ -721,8 +559,8 @@ namespace TRBarrels
                 BarrelRegistry.EnsureSeeded(_activeBarrels);
                 _entries.Clear();
 
-                // Read current game minute ONCE per refresh (previously re-reflected per slot!).
-                ulong currentMinute = GetCurrentWorldMinute();
+                // Read current game minute ONCE per refresh via central durable GameBindings.
+                ulong currentMinute = GameBindings.GetTotalWorldMinutes();
 
                 int poolIdx = 0;
                 int readyCount = 0;
@@ -759,7 +597,7 @@ namespace TRBarrels
                         e.DisplayName = GetCachedItemName(slot.itemInstance);
 
                         FoodInstance foodInst = slot.itemInstance as FoodInstance;
-                        int agingLevel = foodInst != null ? AgingLevelAccessor.GetAgingLevel(foodInst) : -1;
+                        int agingLevel = foodInst != null ? GameBindings.GetAgingLevel(foodInst) : -1;
 
                         double timerProgress = 0.0;
                         bool haveTimer = false;
@@ -887,12 +725,7 @@ namespace TRBarrels
         private string GetCachedItemName(ItemInstance itemInstance)
         {
             if (itemInstance == null) return "Unknown";
-            Item itemObj = null;
-            if (ItemInstanceItemField != null)
-            {
-                try { itemObj = ItemInstanceItemField.GetValue(itemInstance) as Item; } catch { }
-            }
-
+            Item itemObj = GameBindings.GetInstanceItem(itemInstance);
             if (itemObj != null)
             {
                 string cached;
@@ -914,10 +747,10 @@ namespace TRBarrels
                 {
                     name = LocalisationSystem.Get(itemObj.nameId);
                 }
-                if (string.IsNullOrEmpty(name) && ItemIdField != null)
+                if (string.IsNullOrEmpty(name))
                 {
-                    int idVal = (int)ItemIdField.GetValue(itemObj);
-                    name = LocalisationSystem.Get("Items/item_name_" + idVal);
+                    int idVal = GameBindings.GetItemId(itemObj);
+                    if (idVal >= 0) name = LocalisationSystem.Get("Items/item_name_" + idVal);
                 }
             }
             catch { }
