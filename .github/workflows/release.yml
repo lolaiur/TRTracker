@@ -1,6 +1,9 @@
 name: Create Mod Release
 
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
       version:
@@ -18,26 +21,33 @@ jobs:
     - name: Checkout
       uses: actions/checkout@v4
       with:
-        # Full history and tags, so the duplicate-tag check below can actually see existing tags.
+        # Full history and tags, so changelog fallback and duplicate-tag checks see existing tags.
         fetch-depth: 0
 
-    - name: Validate version format
+    - name: Resolve and validate version
       run: |
-        VERSION="${{ github.event.inputs.version }}"
-        if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-          echo "Invalid version format: $VERSION"
-          echo "Expected format: X.Y.Z (e.g., 2.5.2)"
-          exit 1
+        if [ "${{ github.event_name }}" = "push" ]; then
+          TAG="${{ github.ref_name }}"
+          VERSION_NUM="${TAG#v}"
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid mod release tag format: $TAG (expected vX.Y.Z)"
+            exit 1
+          fi
+        else
+          VERSION_NUM="${{ github.event.inputs.version }}"
+          VERSION_NUM="${VERSION_NUM#v}"
+          if [[ ! "$VERSION_NUM" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid version format: $VERSION_NUM (expected X.Y.Z)"
+            exit 1
+          fi
+          TAG="v$VERSION_NUM"
+          if git rev-parse "$TAG" >/dev/null 2>&1; then
+            echo "Tag $TAG already exists!"
+            exit 1
+          fi
         fi
-        echo "VERSION=v$VERSION" >> $GITHUB_ENV
-        echo "VERSION_NUM=$VERSION" >> $GITHUB_ENV
-
-    - name: Check if tag exists
-      run: |
-        if git rev-parse "v${{ github.event.inputs.version }}" >/dev/null 2>&1; then
-          echo "Tag v${{ github.event.inputs.version }} already exists!"
-          exit 1
-        fi
+        echo "VERSION=$TAG" >> $GITHUB_ENV
+        echo "VERSION_NUM=$VERSION_NUM" >> $GITHUB_ENV
 
     - name: Verify DLLs exist
       run: |
@@ -70,7 +80,7 @@ jobs:
 
         ZIP_SHA=$(sha256sum "TRTracker-${VERSION}.zip" | awk '{print $1}')
 
-        # This version's section of CHANGELOG.md; fall back to commit subjects since the last tag.
+        # This version's section of CHANGELOG.md; fall back to commit subjects since the last mod tag.
         CHANGES=$(awk -v ver="$VERSION_NUM" '$0 == "## " ver {found=1; next} found && /^## / {exit} found {print}' CHANGELOG.md | sed '/./,$!d')
         if [ -z "$CHANGES" ]; then
           LATEST_TAG=$(git describe --tags --match "v[0-9]*" --abbrev=0 2>/dev/null || echo "")

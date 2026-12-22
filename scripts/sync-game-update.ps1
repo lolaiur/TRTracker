@@ -120,5 +120,6 @@ Update-RegexInFile ".github\workflows\validate.yml" '(PLUGIN_VERSION = ")[0-9]+\
 Update-RegexInFile ".github\workflows\validate.yml" '(v)[0-9]+\.[0-9]+\.[0-9]+(")' ('${1}' + $ModVersion + '${2}')
 Update-RegexInFile ".github\workflows\release-installer.yml" '(for Traveler''s Rest v)[0-9]+(?:\.[0-9]+)+' ('${1}' + $GameVersion)
 Update-RegexInFile "README.md" '(## Supported game version: )[0-9]+(?:\.[0-9]+)+' ('${1}' + $GameVersion)
+Update-RegexInFile "README.md" '(installer-v)[0-9]+\.[0-9]+\.[0-9]+' ('${1}' + $InstallerVersion)
 
 Write-Host "`nSync complete! Next step: run .\tests.ps1 to compile, verify, and deploy." -ForegroundColor Green

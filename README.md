@@ -9,7 +9,7 @@ A set of BepInEx plugins for Traveler's Rest: live tavern stats, barrel and bar 
 ## Supported game version: 0.7.7.7.0
 
 > **Two Ways to Install (Separate Releases):**
-> - **8-Bit Chiptune Installer (Optional, One-Click `.exe`)** → Download from the separate [**Installer Release (`installer-v1.0.0`)**](https://github.com/lolaiur/TRTracker/releases/tag/installer-v1.0.0). Automatically locates Traveler's Rest, installs BepInEx x64 if needed, verifies mod versions, checks GitHub for newer mod releases, and backs up existing mods before updating.
+> - **8-Bit Chiptune Installer (Optional, One-Click `.exe`)** → Download from the separate [**Installer Release (`installer-v1.0.1`)**](https://github.com/lolaiur/TRTracker/releases/tag/installer-v1.0.1). Automatically locates Traveler's Rest, installs BepInEx x64 if needed, verifies mod versions, checks GitHub for newer mod releases, and backs up existing mods before updating.
 > - **Manual Mod Files (`.zip` DLLs Only)** → Download from the [**Latest Mod File Release**](https://github.com/lolaiur/TRTracker/releases/latest) (`TRTracker-vX.X.X.zip`) if you prefer copying the DLLs into `BepInEx/plugins/` yourself.
 >
 > *Installer releases (`installer-v*`) and mod file releases (`v*`) are kept completely separate so manual-install users always get a clean DLL-only ZIP on Latest.*
@@ -48,7 +48,7 @@ TRTracker provides **two separate release tracks** on the [Releases page](https:
 
 ### Option 1: 8-Bit Chiptune Installer (Optional, One-Click)
 
-1. Download `TRTracker-Installer-vX.X.X.exe` from the separate [Installer Release (`installer-v1.0.0`)](https://github.com/lolaiur/TRTracker/releases/tag/installer-v1.0.0) and double-click to run it.
+1. Download `TRTracker-Installer-vX.X.X.exe` from the separate [Installer Release (`installer-v1.0.1`)](https://github.com/lolaiur/TRTracker/releases/tag/installer-v1.0.1) and double-click to run it.
 2. What it does automatically:
    - **Scans & Detects**: Finds your Steam / Traveler's Rest directory (with a built-in 8-bit folder browser fallback), detects your installed game version, checks whether **BepInEx x64** is installed, and inspects installed `TR*.dll` versions and SHA-256 hashes.
    - **One-Click BepInEx Setup**: If BepInEx x64 is missing or 32-bit, click **`GET BEPINEX`** to download and extract **BepInEx 5.4.23.4 x64** automatically.
