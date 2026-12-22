@@ -106,12 +106,20 @@ jobs:
           echo "NEXUSMODS_API_KEY secret is empty or misnamed!"; exit 1
         fi
 
-        # 3. Read-only Nexus API key validation (no uploads or mutations)
+        # 3. Read-only Nexus API v1 key validation + v3 file_id ownership check (no uploads or mutations)
         HTTP_CODE=$(curl -sS -o /dev/null -w "%{http_code}" -H "apikey: ${NEXUS_API_KEY}" -H "User-Agent: TRTracker-CI/1.0" "https://api.nexusmods.com/v1/users/validate.json")
         if [ "$HTTP_CODE" != "200" ]; then
-          echo "Nexus Mods API key validation failed with HTTP $HTTP_CODE"; exit 1
+          echo "Nexus Mods API v1 key validation failed with HTTP $HTTP_CODE"; exit 1
         fi
-        echo "✓ Nexus Mods API key validated (HTTP 200)"
+        echo "✓ Nexus Mods API v1 key validated (HTTP 200)"
+
+        V3_CODE=$(curl -sS -o /tmp/nexus_v3_check.json -w "%{http_code}" -H "apikey: ${NEXUS_API_KEY}" -H "User-Agent: TRTracker-CI/1.0" "https://api.nexusmods.com/v3/mod-files/${NEXUS_FILE_ID}/versions")
+        if [ "$V3_CODE" != "200" ]; then
+          echo "Nexus Mods API v3 file_id (${NEXUS_FILE_ID}) lookup failed with HTTP $V3_CODE"
+          cat /tmp/nexus_v3_check.json
+          exit 1
+        fi
+        echo "✓ Nexus Mods API v3 mod-file ${NEXUS_FILE_ID} verified (HTTP 200)"
 
   validate-installer:
     runs-on: windows-latest
