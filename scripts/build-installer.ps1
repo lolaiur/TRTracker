@@ -1,5 +1,5 @@
 param(
-    [string]$InstallerVersion = "1.0.0",
+    [string]$InstallerVersion = "1.0.1",
     [string]$Version = "",
     [string]$GameVersion = "0.7.7.7.0",
     [string]$OutputPath = "dist\TRTracker-Installer.exe"

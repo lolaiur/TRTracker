@@ -108,17 +108,25 @@ jobs:
         $sha256 = (Get-FileHash $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
         $sizeKb = [Math]::Round((Get-Item $exePath).Length / 1024.0, 1)
 
+        $changelogText = Get-Content "CHANGELOG.md" -Raw
+        $secPattern = "(?ms)^## Installer " + [regex]::Escape($env:INSTALLER_VERSION) + "[^\r\n]*\r?\n(.*?)(?=^## |\z)"
+        $m = [regex]::Match($changelogText, $secPattern)
+        $releaseChanges = if ($m.Success -and -not [string]::IsNullOrWhiteSpace($m.Groups[1].Value)) { $m.Groups[1].Value.Trim() } else { "Updated bundled mods to v$env:MOD_VERSION for Traveler's Rest v0.7.7.7.0." }
+
         $lines = @(
           '## TRTracker 8-Bit Chiptune Installer v__INST_VER__',
           '',
           'An **optional** standalone Windows installer for the Traveler''s Rest Tracker Mod Suite, released separately from the manual `.zip` mod file releases.',
           '',
-          '- **Bundled Mod Suite:** v__MOD_VER__ (for Traveler''s Rest v0.7.7.6.1 - works completely offline)',
+          '- **Bundled Mod Suite:** v__MOD_VER__ (for Traveler''s Rest v0.7.7.7.0 - works completely offline)',
           '- **Live Mod Updater:** Automatically checks GitHub Releases for newer mod file releases (`v*`) and downloads/installs them directly',
           '- **Executable Size:** __SIZE_KB__ KB (single standalone `.exe`, zero external dependencies)',
           '',
+          '### What''s New',
+          '__CHANGES__',
+          '',
           '### Features',
-          '- **Auto-Detection:** Scans Steam registry, `libraryfolders.vdf`, and common install drives for Traveler''s Rest, reads your game version, checks BepInEx x64 architecture, and inspects installed `TR*.dll` versions & SHA-256 hashes.',
+          '- **Auto-Detection:** Scans Steam registry, `libraryfolders.vdf`, and common install drives for Traveler''s Rest, reads your game version directly from game assets (even before launching after an update), checks BepInEx x64 architecture, and inspects installed `TR*.dll` versions & SHA-256 hashes.',
           '- **One-Click BepInEx Setup:** Downloads and installs **BepInEx 5.4.23.4 x64** automatically if missing or 32-bit.',
           '- **Safe Installs & Rollbacks:** Creates timestamped backups in `BepInEx/TRModBackups/` before every install or removal, verifies SHA-256 hashes after writing, and supports one-click restore and uninstall.',
           '- **Retro 8-Bit Tavern UI & Chiptune Audio:** 100% custom pixel-art borderless interface with animated foaming mug, flickering hearth & embers, live 4-channel NES/GameBoy chiptune synth (`M` or speaker icon to mute), and an 8-bit in-app folder picker.',
@@ -146,6 +154,7 @@ jobs:
         $notes = $notes.Replace('__SHA256__', $sha256)
         $notes = $notes.Replace('__EXE_NAME__', $env:EXE_NAME)
         $notes = $notes.Replace('__REPO__', $env:GITHUB_REPOSITORY)
+        $notes = $notes.Replace('__CHANGES__', $releaseChanges)
 
         Set-Content -Path "installer_release_notes.md" -Value $notes -Encoding UTF8
         Get-Content "installer_release_notes.md"

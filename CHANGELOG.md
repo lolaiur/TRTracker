@@ -1,5 +1,14 @@
 # Changelog
 
+## Installer 1.0.1 (`installer-v1.0.1`)
+
+Updated standalone 8-Bit Chiptune Windows Installer bundling **TRTracker Mods v2.5.2** (for Traveler's Rest **v0.7.7.7.0**).
+
+### Changes
+- **Bundled Mod Suite v2.5.2**: Embeds all 5 updated v2.5.2 plugin DLLs for Traveler's Rest `v0.7.7.7.0` so offline installs work out of the box.
+- **Instant Pre-Launch Game Version Detection (`Installer/GameScanner.cs`)**: Inspects `TravellersRest_Data/level1` before `Player.log` (ignoring the `0.4.4.4` default field literal) so freshly downloaded Steam updates are detected immediately before launching the game.
+- **Note for `installer-v1.0.0` users**: Existing `installer-v1.0.0` installations automatically detect and download mod release `v2.5.2` live via **CHECK UPD** — updating to `installer-v1.0.1` is optional.
+
 ## 2.5.2
 
 Supports game version 0.7.7.7.0. Introduces a centralized durable game-binding layer and referential bindings manifest so future game updates auto-heal across BeeByte obfuscation renames and can be audited/synced from one place.
