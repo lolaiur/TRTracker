@@ -140,3 +140,42 @@ jobs:
         prerelease: false
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Package Vortex-ready ZIP and changelog for Nexus Mods
+      id: nexus_prep
+      if: ${{ vars.NEXUSMODS_FILE_ID != '' }}
+      run: |
+        mkdir -p nexus_pkg/BepInEx/plugins
+        cp build/*.dll nexus_pkg/BepInEx/plugins/
+        (cd nexus_pkg && zip -r "../TRTracker-Nexus-${VERSION}.zip" BepInEx)
+        unzip -l "TRTracker-Nexus-${VERSION}.zip"
+
+        # Extract plain-text changelog entries for Nexus Mods Changelogs tab
+        NEXUS_CHANGES=$(awk -v ver="$VERSION_NUM" '$0 == "## " ver {found=1; next} found && /^## / {exit} found {print}' CHANGELOG.md | sed '/./,$!d' | sed -E 's/^###[[:space:]]+//; s/\*\*([^*]+)\*\*/\1/g; s/`([^`]+)`/\1/g')
+        if [ -z "$NEXUS_CHANGES" ]; then
+          NEXUS_CHANGES="Updated TRTracker Mod Suite to v${VERSION_NUM}."
+        fi
+
+        {
+          echo "changelog<<NEXUS_EOF"
+          echo "$NEXUS_CHANGES"
+          echo "NEXUS_EOF"
+        } >> "$GITHUB_OUTPUT"
+
+    - name: Upload mod update to Nexus Mods
+      if: ${{ vars.NEXUSMODS_FILE_ID != '' }}
+      uses: Nexus-Mods/upload-action@v1.0.0-beta.11
+      with:
+        api_key: ${{ secrets.NEXUSMODS_API_KEY }}
+        file_id: ${{ vars.NEXUSMODS_FILE_ID }}
+        mod_id: ${{ vars.NEXUSMODS_MOD_ID }}
+        filename: TRTracker-Nexus-${{ env.VERSION }}.zip
+        version: ${{ env.VERSION_NUM }}
+        display_name: TRTracker Mod Suite v${{ env.VERSION_NUM }}
+        description: All five BepInEx plugins (TRTracker, TRBarrels, TRBar, TRStats, TRAutoloader) in Vortex-ready BepInEx/plugins/ layout.
+        category: main
+        archive_existing_version: 'true'
+        allow_mod_manager_download: 'true'
+        primary_mod_manager_download: 'true'
+        update_mod_version: 'true'
+        changelog: ${{ steps.nexus_prep.outputs.changelog }}

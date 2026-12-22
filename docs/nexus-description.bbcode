@@ -1,0 +1,68 @@
+[size=5][b]TRTracker - Traveler's Rest Mod Collection[/b][/size]
+[b]Supported Game Version:[/b] 0.7.7.7.0  |  [b]Mod Version:[/b] 2.5.2  |  [b]Requires:[/b] BepInEx 5.4.23.4 x64 (Unity Mono)
+
+A performance-optimized suite of five standalone BepInEx plugins for [i]Traveler's Rest[/i]: live tavern stats, aging barrel tracking, bar stock & consumption flow rates, gameplay cheats/utilities, and automated food & drink stocking.
+
+Every DLL works independently — keep all five, or remove any plugin you don't want. All panels are draggable, resizable, collapsible, scaled cleanly for 1080p / 1440p / 4K displays, and engineered with event-driven hooks, dirty-checked UI rendering, and obfuscation-resilient bindings for smooth FPS and fast game-patch compatibility.
+
+[line]
+
+[size=4][b]Included Mods & Hotkeys[/b][/size]
+
+[list]
+[*][b]TRTracker ([color=#ffd166]F1[/color])[/b] — Live tavern telemetry: in-game time & date (with [b]F9[/b] time freeze), tavern open status, temperature, zone comfort, dirt level, wealth, profit per minute & per session, exact XP progress + cross-level session gain, and active/served customer counts.
+[*][b]TRBarrels ([color=#ffd166]F2[/color])[/b] — Real-time aging barrel monitor with a Grand Reserve / Aging / Empty summary bar, exact aging stage labels ([i]Unaged, Young, Reserve, Grand R.[/i]), and live completion percentages.
+[*][b]TRBar ([color=#ffd166]F3[/color])[/b] — Live bar stock panel showing beer taps, service barrels, and bar menu food with refill-tolerant consumption flow rates (per minute), dispenser color indicators, event-special highlights, and Trends indicators (▲ trending / ▼ unpopular).
+[*][b]TRStats ([color=#ffd166]F4[/color])[/b] — Gameplay cheats & convenience tools: Player 1 & 2 speed, extra customer capacity, price modifier, live employee work avoidance, barworker serve speed, exact customer eating speed, infinite coal / magic fuel / water bucket, magic fuel spawner, crop watering & instant-grow, and one-click animal water/food care. Cheat values reset cleanly to vanilla on every launch.
+[*][b]TRAutoloader ([color=#ffd166]F5[/color])[/b] — Automatically refills the bar menu, beer taps, service barrels/kegs, and banquet barrels from loader containers you assign. Never mixes drinks in occupied dispensers, smart-fills empty slots by priority (event specials → trending → highest revenue, preferring variety), includes an in-panel refill interval slider (2s–30s), and syncs cleanly when hosting multiplayer.
+[/list]
+
+[line]
+
+[size=4][b]Requirements[/b][/size]
+
+[b]BepInEx 5.4.23.4 x64[/b] (64-bit Unity Mono — do [b]not[/b] install x86 or BepInEx 6):
+[url=https://github.com/BepInEx/BepInEx/releases/tag/v5.4.23.4]Download BepInEx_win_x64_5.4.23.4.zip[/url]
+
+Extract BepInEx into your game's [b]Windows[/b] folder (next to [code]TravellersRest.exe[/code]) and launch the game once so BepInEx generates its [code]BepInEx/plugins/[/code] directory.
+
+[line]
+
+[size=4][b]Installation[/b][/size]
+
+[b]Option 1: Vortex (Mod Manager Download)[/b]
+[list=1]
+[*]Ensure BepInEx 5.4.23.4 x64 is installed in [code]Travellers Rest/Windows/[/code].
+[*]Click [b]Mod Manager Download[/b] on the Main File ([code]TRTracker-Nexus-v2.5.2.zip[/code]) and enable/deploy in Vortex.
+[*]Verify the 5 DLLs are inside [code]Travellers Rest/Windows/BepInEx/plugins/[/code] (watch out for Vortex occasionally nesting a double [code]Windows/Windows/[/code] folder).
+[*]Launch the game and press [b]F1–F5[/b] to open/close each panel.
+[/list]
+
+[b]Option 2: Manual Installation[/b]
+[list=1]
+[*]Download [code]TRTracker-Nexus-v2.5.2.zip[/code] from the Files tab.
+[*]Extract directly into [code]Travellers Rest/Windows/[/code] so the 5 DLLs land inside [code]Travellers Rest/Windows/BepInEx/plugins/[/code].
+[*]Launch the game and press [b]F1–F5[/b].
+[/list]
+
+[i]Optional:[/i] If you prefer a standalone automated Windows installer that also installs BepInEx x64 and checks for updates automatically, it is available separately on [url=https://github.com/lolaiur/TRTracker/releases]GitHub Releases[/url].
+
+[line]
+
+[size=4][b]Troubleshooting[/b][/size]
+
+[list]
+[*][b]Panels not showing up?[/b] Confirm you installed [b]BepInEx 5.4.23.4 x64[/b] (not x86/BepInEx 6) directly inside [code]Travellers Rest/Windows/[/code] and that the 5 [code]TR*.dll[/code] files are in [code]Travellers Rest/Windows/BepInEx/plugins/[/code].
+[*][b]Logs:[/b] Each plugin writes diagnostic logs to [code]Travellers Rest/Windows/ModLogs/[/code] if you need to report an issue.
+[*][b]Removing individual mods:[/b] Delete any [code]TR*.dll[/code] you don't want from [code]BepInEx/plugins/[/code] — all five plugins are independent.
+[/list]
+
+[line]
+
+[size=4][b]Source Code, Support & License[/b][/size]
+
+[list]
+[*][b]Open Source (MIT License):[/b] [url=https://github.com/lolaiur/TRTracker]github.com/lolaiur/TRTracker[/url]
+[*][b]Bug Reports & Feature Requests:[/b] [url=https://github.com/lolaiur/TRTracker/issues]GitHub Issues[/url]
+[*][b]Full Changelog:[/b] [url=https://github.com/lolaiur/TRTracker/blob/main/CHANGELOG.md]CHANGELOG.md[/url]
+[/list]

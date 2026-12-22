@@ -121,5 +121,10 @@ Update-RegexInFile ".github\workflows\validate.yml" '(v)[0-9]+\.[0-9]+\.[0-9]+("
 Update-RegexInFile ".github\workflows\release-installer.yml" '(for Traveler''s Rest v)[0-9]+(?:\.[0-9]+)+' ('${1}' + $GameVersion)
 Update-RegexInFile "README.md" '(## Supported game version: )[0-9]+(?:\.[0-9]+)+' ('${1}' + $GameVersion)
 Update-RegexInFile "README.md" '(installer-v)[0-9]+\.[0-9]+\.[0-9]+' ('${1}' + $InstallerVersion)
+if (Test-Path -LiteralPath (Join-Path $repoRoot "docs\nexus-description.bbcode")) {
+    Update-RegexInFile "docs\nexus-description.bbcode" '(\[b\]Supported Game Version:\[/b\] )[0-9]+(?:\.[0-9]+)+' ('${1}' + $GameVersion)
+    Update-RegexInFile "docs\nexus-description.bbcode" '(\[b\]Mod Version:\[/b\] )[0-9]+\.[0-9]+\.[0-9]+' ('${1}' + $ModVersion)
+    Update-RegexInFile "docs\nexus-description.bbcode" '(TRTracker-Nexus-v)[0-9]+\.[0-9]+\.[0-9]+(\.zip)' ('${1}' + $ModVersion + '${2}')
+}
 
 Write-Host "`nSync complete! Next step: run .\tests.ps1 to compile, verify, and deploy." -ForegroundColor Green
