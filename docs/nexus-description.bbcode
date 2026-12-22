@@ -24,7 +24,15 @@ Every DLL works independently — keep all five, or remove any plugin you don't 
 [b]BepInEx 5.4.23.4 x64[/b] (64-bit Unity Mono — do [b]not[/b] install x86 or BepInEx 6):
 [url=https://github.com/BepInEx/BepInEx/releases/tag/v5.4.23.4]Download BepInEx_win_x64_5.4.23.4.zip[/url]
 
-Extract BepInEx into your game's [b]Windows[/b] folder (next to [code]TravellersRest.exe[/code]) and launch the game once so BepInEx generates its [code]BepInEx/plugins/[/code] directory.
+Extract BepInEx into your game's [b]Windows[/b] folder (next to [font=Courier New][color=#9cdcfe]TravellersRest.exe[/color][/font]) and launch the game once so BepInEx generates its [font=Courier New][color=#9cdcfe]BepInEx/plugins/[/color][/font] folder:
+[code]Travellers Rest/
+└── Windows/
+    ├── TravellersRest.exe
+    ├── winhttp.dll
+    ├── doorstop_config.ini
+    └── BepInEx/
+        ├── core/
+        └── plugins/   <-- 5 TR*.dll files go here[/code]
 
 [line]
 
@@ -32,16 +40,16 @@ Extract BepInEx into your game's [b]Windows[/b] folder (next to [code]Travellers
 
 [b]Option 1: Vortex (Mod Manager Download)[/b]
 [list=1]
-[*]Ensure BepInEx 5.4.23.4 x64 is installed in [code]Travellers Rest/Windows/[/code].
-[*]Click [b]Mod Manager Download[/b] on the Main File ([code]TRTracker-Nexus-v2.5.2.zip[/code]) and enable/deploy in Vortex.
-[*]Verify the 5 DLLs are inside [code]Travellers Rest/Windows/BepInEx/plugins/[/code] (watch out for Vortex occasionally nesting a double [code]Windows/Windows/[/code] folder).
+[*]Ensure BepInEx 5.4.23.4 x64 is installed in [font=Courier New][color=#9cdcfe]Travellers Rest/Windows/[/color][/font].
+[*]Click [b]Mod Manager Download[/b] on the Main File ([font=Courier New][color=#9cdcfe]TRTracker-Nexus-v2.5.2.zip[/color][/font]) and enable/deploy in Vortex.
+[*]Verify the 5 DLLs landed inside [font=Courier New][color=#9cdcfe]Travellers Rest/Windows/BepInEx/plugins/[/color][/font] (watch out for Vortex occasionally nesting a double [font=Courier New][color=#9cdcfe]Windows/Windows/[/color][/font] folder).
 [*]Launch the game and press [b]F1–F5[/b] to open/close each panel.
 [/list]
 
 [b]Option 2: Manual Installation[/b]
 [list=1]
-[*]Download [code]TRTracker-Nexus-v2.5.2.zip[/code] from the Files tab.
-[*]Extract directly into [code]Travellers Rest/Windows/[/code] so the 5 DLLs land inside [code]Travellers Rest/Windows/BepInEx/plugins/[/code].
+[*]Download [font=Courier New][color=#9cdcfe]TRTracker-Nexus-v2.5.2.zip[/color][/font] from the Files tab.
+[*]Extract directly into [font=Courier New][color=#9cdcfe]Travellers Rest/Windows/[/color][/font] so the 5 DLLs land inside [font=Courier New][color=#9cdcfe]Travellers Rest/Windows/BepInEx/plugins/[/color][/font].
 [*]Launch the game and press [b]F1–F5[/b].
 [/list]
 
@@ -52,9 +60,9 @@ Extract BepInEx into your game's [b]Windows[/b] folder (next to [code]Travellers
 [size=4][b]Troubleshooting[/b][/size]
 
 [list]
-[*][b]Panels not showing up?[/b] Confirm you installed [b]BepInEx 5.4.23.4 x64[/b] (not x86/BepInEx 6) directly inside [code]Travellers Rest/Windows/[/code] and that the 5 [code]TR*.dll[/code] files are in [code]Travellers Rest/Windows/BepInEx/plugins/[/code].
-[*][b]Logs:[/b] Each plugin writes diagnostic logs to [code]Travellers Rest/Windows/ModLogs/[/code] if you need to report an issue.
-[*][b]Removing individual mods:[/b] Delete any [code]TR*.dll[/code] you don't want from [code]BepInEx/plugins/[/code] — all five plugins are independent.
+[*][b]Panels not showing up?[/b] Confirm you installed [b]BepInEx 5.4.23.4 x64[/b] (not x86/BepInEx 6) directly inside [font=Courier New][color=#9cdcfe]Travellers Rest/Windows/[/color][/font] and that the 5 [font=Courier New][color=#9cdcfe]TR*.dll[/color][/font] files are in [font=Courier New][color=#9cdcfe]Travellers Rest/Windows/BepInEx/plugins/[/color][/font].
+[*][b]Logs:[/b] Each plugin writes diagnostic logs to [font=Courier New][color=#9cdcfe]Travellers Rest/Windows/ModLogs/[/color][/font] if you need to report an issue.
+[*][b]Removing individual mods:[/b] Delete any [font=Courier New][color=#9cdcfe]TR*.dll[/color][/font] you don't want from [font=Courier New][color=#9cdcfe]BepInEx/plugins/[/color][/font] — all five plugins are independent.
 [/list]
 
 [line]
