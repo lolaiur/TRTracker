@@ -1,13 +1,24 @@
 param(
-    [string]$AssemblyPath = "C:\Games\Steam\steamapps\common\Travellers Rest\Windows\TravellersRest_Data\Managed\Assembly-CSharp.dll"
+    [string]$AssemblyPath = "C:\Games\Steam\steamapps\common\Travellers Rest\Windows\TravellersRest_Data\Managed\Assembly-CSharp.dll",
+    [string]$ManifestPath = "",
+    [switch]$WriteObserved
 )
 
 $ErrorActionPreference = "Stop"
 
+$repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+if ([string]::IsNullOrWhiteSpace($ManifestPath)) {
+    $ManifestPath = Join-Path $repoRoot "game-bindings.json"
+}
+
+if (-not (Test-Path -LiteralPath $ManifestPath)) {
+    throw "Bindings manifest not found: $ManifestPath"
+}
 if (-not (Test-Path -LiteralPath $AssemblyPath)) {
     throw "Assembly not found: $AssemblyPath"
 }
 
+$manifest = Get-Content -LiteralPath $ManifestPath -Raw | ConvertFrom-Json
 $assembly = [Reflection.Assembly]::LoadFrom($AssemblyPath)
 $allFlags = [Reflection.BindingFlags]"Public,NonPublic,Static,Instance"
 $declaredInstanceFlags = [Reflection.BindingFlags]"Public,NonPublic,Instance,DeclaredOnly"
@@ -29,111 +40,12 @@ function Get-TypeSafe {
     return $assembly.GetType($TypeName)
 }
 
-function Test-MemberByName {
-    param(
-        [string]$TypeName,
-        [string]$MemberName,
-        [ValidateSet("Property", "Field", "Method")]
-        [string]$MemberKind
-    )
-
-    $type = Get-TypeSafe $TypeName
-    if (-not $type) { return $false }
-
-    switch ($MemberKind) {
-        "Property" { return @($type.GetProperties($allFlags) | Where-Object { $_.Name -eq $MemberName }).Count -gt 0 }
-        "Field" { return @($type.GetFields($allFlags) | Where-Object { $_.Name -eq $MemberName }).Count -gt 0 }
-        "Method" { return @($type.GetMethods($allFlags) | Where-Object { $_.Name -eq $MemberName }).Count -gt 0 }
-    }
-}
-
-function Test-StaticMemberOfType {
-    param(
-        [string]$TypeName,
-        [string]$ValueTypeName
-    )
-
-    $type = Get-TypeSafe $TypeName
-    if (-not $type) { return $false }
-
-    foreach ($prop in $type.GetProperties($allFlags)) {
-        if ($prop.PropertyType.Name -eq $ValueTypeName -and $prop.GetMethod -and $prop.GetMethod.IsStatic -and $prop.GetIndexParameters().Count -eq 0) {
-            return $true
-        }
-    }
-
-    foreach ($field in $type.GetFields($allFlags)) {
-        if ($field.FieldType.Name -eq $ValueTypeName -and $field.IsStatic) {
-            return $true
-        }
-    }
-
-    return $false
-}
-
-function Test-StaticFieldOfType {
-    param(
-        [string]$TypeName,
-        [string]$ValueTypeName
-    )
-
-    $type = Get-TypeSafe $TypeName
-    if (-not $type) { return $false }
-
-    foreach ($field in $type.GetFields($allFlags)) {
-        if ($field.FieldType.Name -eq $ValueTypeName -and $field.IsStatic) {
-            return $true
-        }
-    }
-
-    return $false
-}
-
-function Test-InstancePropertyOfType {
-    param(
-        [string]$TypeName,
-        [string]$ValueTypeName
-    )
-
-    $type = Get-TypeSafe $TypeName
-    if (-not $type) { return $false }
-
-    return @(
-        $type.GetProperties($allFlags) |
-        Where-Object {
-            $_.PropertyType.Name -eq $ValueTypeName -and
-            $_.GetMethod -and
-            -not $_.GetMethod.IsStatic -and
-            $_.GetIndexParameters().Count -eq 0
-        }
-    ).Count -gt 0
-}
-
-function Test-InstanceFieldOfType {
-    param(
-        [string]$TypeName,
-        [string]$ValueTypeName
-    )
-
-    $type = Get-TypeSafe $TypeName
-    if (-not $type) { return $false }
-
-    return @(
-        $type.GetFields($allFlags) |
-        Where-Object {
-            $_.FieldType.Name -eq $ValueTypeName -and
-            -not $_.IsStatic
-        }
-    ).Count -gt 0
-}
-
 function Get-OperandSize {
     param(
         [System.Reflection.Emit.OperandType]$OperandType,
         [byte[]]$IL,
         [int]$Index
     )
-
     switch ($OperandType) {
         ([System.Reflection.Emit.OperandType]::InlineNone) { return 0 }
         ([System.Reflection.Emit.OperandType]::ShortInlineBrTarget) { return 1 }
@@ -162,24 +74,16 @@ function Test-MethodReferencesMember {
         [string]$DeclaringTypeName,
         [string]$MemberName
     )
-
     $body = $Method.GetMethodBody()
     if ($body -eq $null) { return $false }
 
     $il = $body.GetILAsByteArray()
     $module = $Method.Module
     $index = 0
-
     while ($index -lt $il.Length) {
-        $value = $il[$index]
-        $index++
-
-        if ($value -eq 0xfe) {
-            $op = $twoByteOpCodes[$il[$index]]
-            $index++
-        } else {
-            $op = $oneByteOpCodes[$value]
-        }
+        $value = $il[$index++]
+        if ($value -eq 0xfe) { $op = $twoByteOpCodes[$il[$index++]] }
+        else { $op = $oneByteOpCodes[$value] }
 
         $operandStart = $index
         $operandSize = Get-OperandSize -OperandType $op.OperandType -IL $il -Index $operandStart
@@ -203,28 +107,8 @@ function Test-MethodReferencesMember {
                 return $true
             }
         }
-
         $index += $operandSize
     }
-
-    return $false
-}
-
-function Test-WellWaterTargets {
-    $type = Get-TypeSafe "Well"
-    if (-not $type) { return $false }
-
-    foreach ($method in $type.GetMethods($declaredInstanceFlags)) {
-        $parameters = $method.GetParameters()
-        if ($method.ReturnType -ne [bool]) { continue }
-        if ($parameters.Length -ne 1 -or $parameters[0].ParameterType -ne [int]) { continue }
-
-        if ((Test-MethodReferencesMember -Method $method -DeclaringTypeName "CommonReferences" -MemberName "bucketItem") -and
-            (Test-MethodReferencesMember -Method $method -DeclaringTypeName "CommonReferences" -MemberName "bucketOfWaterItem")) {
-            return $true
-        }
-    }
-
     return $false
 }
 
@@ -234,24 +118,16 @@ function Test-MethodStoresField {
         [string]$DeclaringTypeName,
         [string]$FieldName
     )
-
     $body = $Method.GetMethodBody()
     if ($body -eq $null) { return $false }
 
     $il = $body.GetILAsByteArray()
     $module = $Method.Module
     $index = 0
-
     while ($index -lt $il.Length) {
-        $value = $il[$index]
-        $index++
-
-        if ($value -eq 0xfe) {
-            $op = $twoByteOpCodes[$il[$index]]
-            $index++
-        } else {
-            $op = $oneByteOpCodes[$value]
-        }
+        $value = $il[$index++]
+        if ($value -eq 0xfe) { $op = $twoByteOpCodes[$il[$index++]] }
+        else { $op = $oneByteOpCodes[$value] }
 
         $operandStart = $index
         $operandSize = Get-OperandSize -OperandType $op.OperandType -IL $il -Index $operandStart
@@ -263,166 +139,255 @@ function Test-MethodStoresField {
                 return $true
             }
         }
-
         $index += $operandSize
     }
-
     return $false
 }
 
-function Get-FuelWriterCount {
-    param([string]$TypeName)
+function Resolve-Binding {
+    param($Binding)
 
-    $type = Get-TypeSafe $TypeName
-    if (-not $type) { return 0 }
-
-    $count = 0
-    foreach ($method in $type.GetMethods($declaredInstanceFlags)) {
-        if ($method.ReturnType -ne [void]) { continue }
-        $parameters = $method.GetParameters()
-        if ($parameters.Length -ne 2) { continue }
-        if ($parameters[0].ParameterType -ne [int] -or $parameters[1].ParameterType -ne [bool]) { continue }
-        if (Test-MethodStoresField -Method $method -DeclaringTypeName $TypeName -FieldName "fuel") { $count++ }
+    $type = Get-TypeSafe $Binding.type
+    if (-not $type) {
+        return [pscustomobject]@{ Found = $false; Symbol = "<type missing: $($Binding.type)>" }
     }
-    return $count
-}
 
-function Test-ItemFactoryOverride {
-    param([string]$ItemTypeName)
+    switch ($Binding.strategy) {
+        "static_field_of_type" {
+            foreach ($f in $type.GetFields($allFlags)) {
+                if ($f.IsStatic -and $f.FieldType.Name -eq $Binding.valueType) {
+                    return [pscustomobject]@{ Found = $true; Symbol = $f.Name }
+                }
+            }
+            return [pscustomobject]@{ Found = $false; Symbol = "<no static field of type $($Binding.valueType)>" }
+        }
 
-    $item = Get-TypeSafe "Item"
-    $itemType = Get-TypeSafe $ItemTypeName
-    $instanceType = Get-TypeSafe "ItemInstance"
-    if (-not $item -or -not $itemType -or -not $instanceType) { return $false }
+        "static_member_of_type" {
+            foreach ($p in $type.GetProperties($allFlags)) {
+                if ($p.PropertyType.Name -eq $Binding.valueType -and $p.GetMethod -and $p.GetMethod.IsStatic -and $p.GetIndexParameters().Count -eq 0) {
+                    return [pscustomobject]@{ Found = $true; Symbol = $p.Name }
+                }
+            }
+            foreach ($f in $type.GetFields($allFlags)) {
+                if ($f.IsStatic -and $f.FieldType.Name -eq $Binding.valueType) {
+                    return [pscustomobject]@{ Found = $true; Symbol = $f.Name }
+                }
+            }
+            return [pscustomobject]@{ Found = $false; Symbol = "<no static member of type $($Binding.valueType)>" }
+        }
 
-    foreach ($method in $item.GetMethods([Reflection.BindingFlags]"Public,Instance,DeclaredOnly")) {
-        if ($method.GetParameters().Length -ne 0 -or -not $method.IsVirtual) { continue }
-        if (-not $instanceType.IsAssignableFrom($method.ReturnType)) { continue }
-        $override = $itemType.GetMethod($method.Name, [Reflection.BindingFlags]"Public,Instance", $null, [Type[]]@(), $null)
-        if ($override -and $override.DeclaringType -ne $item) { return $true }
-    }
-    return $false
-}
+        "instance_property_of_type" {
+            $cur = $type
+            while ($cur) {
+                foreach ($p in $cur.GetProperties($declaredInstanceFlags)) {
+                    if ($p.PropertyType.Name -eq $Binding.valueType -and $p.GetMethod -and $p.GetIndexParameters().Count -eq 0) {
+                        return [pscustomobject]@{ Found = $true; Symbol = $p.Name }
+                    }
+                }
+                $cur = $cur.BaseType
+            }
+            return [pscustomobject]@{ Found = $false; Symbol = "<no instance prop of type $($Binding.valueType)>" }
+        }
 
-function Test-CrafterReturnBucketTargets {
-    $type = Get-TypeSafe "Crafter"
-    if (-not $type) { return $false }
+        "instance_field_of_type" {
+            $cur = $type
+            while ($cur) {
+                foreach ($f in $cur.GetFields($declaredInstanceFlags)) {
+                    if ($f.FieldType.Name -eq $Binding.valueType) {
+                        return [pscustomobject]@{ Found = $true; Symbol = $f.Name }
+                    }
+                }
+                $cur = $cur.BaseType
+            }
+            return [pscustomobject]@{ Found = $false; Symbol = "<no instance field of type $($Binding.valueType)>" }
+        }
 
-    foreach ($method in $type.GetMethods($declaredInstanceFlags)) {
-        $parameters = $method.GetParameters()
-        if ($method.ReturnType -ne [void]) { continue }
-        if ($parameters.Length -ne 2) { continue }
-        if ($parameters[0].ParameterType -ne [int] -or $parameters[1].ParameterType.Name -ne "ItemAmount") { continue }
+        "members" {
+            $foundNames = @()
+            $missingNames = @()
+            foreach ($m in $Binding.members) {
+                $ok = $false
+                switch ($m.kind) {
+                    "Field"    { $ok = @($type.GetFields($allFlags) | Where-Object { $_.Name -eq $m.name }).Count -gt 0 }
+                    "Property" { $ok = @($type.GetProperties($allFlags) | Where-Object { $_.Name -eq $m.name }).Count -gt 0 }
+                    "Method"   { $ok = @($type.GetMethods($allFlags) | Where-Object { $_.Name -eq $m.name }).Count -gt 0 }
+                }
+                if ($ok) { $foundNames += $m.name } else { $missingNames += "$($m.kind):$($m.name)" }
+            }
+            if ($missingNames.Count -eq 0) {
+                return [pscustomobject]@{ Found = $true; Symbol = ($foundNames -join ", ") }
+            }
+            return [pscustomobject]@{ Found = $false; Symbol = "MISSING(" + ($missingNames -join ", ") + ")" }
+        }
 
-        if (Test-MethodReferencesMember -Method $method -DeclaringTypeName "PlayerInventory" -MemberName "AddItems") {
-            return $true
+        "il_property_clamp4" {
+            foreach ($prop in $type.GetProperties($declaredInstanceFlags)) {
+                if ($prop.PropertyType -ne [int] -or $prop.GetIndexParameters().Count -ne 0) { continue }
+                $getter = $prop.GetGetMethod($true)
+                $setter = $prop.GetSetMethod($true)
+                if (-not $getter -or -not $setter) { continue }
+                $body = $setter.GetMethodBody()
+                if ($body -eq $null) { continue }
+                $il = $body.GetILAsByteArray()
+                if ($il.Length -eq 0 -or $il.Length -gt 48) { continue }
+                $hasFour = $false; $hasFive = $false
+                foreach ($b in $il) {
+                    if ($b -eq 0x1A) { $hasFour = $true }
+                    elseif ($b -eq 0x1B) { $hasFive = $true }
+                }
+                if ($hasFour -and -not $hasFive) {
+                    return [pscustomobject]@{ Found = $true; Symbol = $prop.Name }
+                }
+            }
+            return [pscustomobject]@{ Found = $false; Symbol = "<no clamp-4 int property>" }
+        }
+
+        "item_factory_override" {
+            $instType = Get-TypeSafe "ItemInstance"
+            if (-not $instType) { return [pscustomobject]@{ Found = $false; Symbol = "<ItemInstance missing>" } }
+            $resolved = @()
+            foreach ($subName in $Binding.subtypes) {
+                $sub = Get-TypeSafe $subName
+                if (-not $sub) { return [pscustomobject]@{ Found = $false; Symbol = "<$subName missing>" } }
+                $hit = $null
+                foreach ($m in $type.GetMethods([Reflection.BindingFlags]"Public,Instance,DeclaredOnly")) {
+                    if ($m.GetParameters().Length -ne 0 -or -not $m.IsVirtual) { continue }
+                    if (-not $instType.IsAssignableFrom($m.ReturnType)) { continue }
+                    $ov = $sub.GetMethod($m.Name, [Reflection.BindingFlags]"Public,Instance", $null, [Type[]]@(), $null)
+                    if ($ov -and $ov.DeclaringType -ne $type) { $hit = $m.Name; break }
+                }
+                if (-not $hit) { return [pscustomobject]@{ Found = $false; Symbol = "<no override on $subName>" } }
+                $resolved += "${subName}.${hit}()"
+            }
+            return [pscustomobject]@{ Found = $true; Symbol = ($resolved -join ", ") }
+        }
+
+        "item_clone_override" {
+            $instType = Get-TypeSafe "ItemInstance"
+            if (-not $instType) { return [pscustomobject]@{ Found = $false; Symbol = "<ItemInstance missing>" } }
+            $resolved = @()
+            foreach ($subName in $Binding.subtypes) {
+                $sub = Get-TypeSafe $subName
+                if (-not $sub) { return [pscustomobject]@{ Found = $false; Symbol = "<$subName missing>" } }
+                $hit = $null
+                foreach ($m in $type.GetMethods([Reflection.BindingFlags]"Public,Instance,DeclaredOnly")) {
+                    if (-not $m.IsVirtual) { continue }
+                    $ps = $m.GetParameters()
+                    if ($ps.Length -ne 1 -or -not $instType.IsAssignableFrom($m.ReturnType)) { continue }
+                    if (-not $ps[0].ParameterType.IsAssignableFrom($instType)) { continue }
+                    $ov = $sub.GetMethod($m.Name, [Reflection.BindingFlags]"Public,Instance", $null, [Type[]]@($ps[0].ParameterType), $null)
+                    if ($ov -and $ov.DeclaringType -ne $type) { $hit = $m.Name; break }
+                }
+                if (-not $hit) { return [pscustomobject]@{ Found = $false; Symbol = "<no clone override on $subName>" } }
+                $resolved += "${subName}.${hit}(ItemInstance)"
+            }
+            return [pscustomobject]@{ Found = $true; Symbol = ($resolved -join ", ") }
+        }
+
+        "il_fuel_writers" {
+            $names = @()
+            foreach ($m in $type.GetMethods($declaredInstanceFlags)) {
+                if ($m.ReturnType -ne [void]) { continue }
+                $ps = $m.GetParameters()
+                if ($ps.Length -ne 2 -or $ps[0].ParameterType -ne [int] -or $ps[1].ParameterType -ne [bool]) { continue }
+                if (Test-MethodStoresField -Method $m -DeclaringTypeName $Binding.type -FieldName "fuel") {
+                    $names += $m.Name
+                }
+            }
+            if ($names.Count -gt 0) {
+                return [pscustomobject]@{ Found = $true; Symbol = ("{0} target(s): {1}" -f $names.Count, (($names | Sort-Object) -join ", ")) }
+            }
+            return [pscustomobject]@{ Found = $false; Symbol = "<no fuel writers>" }
+        }
+
+        "il_well_water" {
+            $names = @()
+            foreach ($m in $type.GetMethods($declaredInstanceFlags)) {
+                if ($m.ReturnType -ne [bool]) { continue }
+                $ps = $m.GetParameters()
+                if ($ps.Length -ne 1 -or $ps[0].ParameterType -ne [int]) { continue }
+                if ((Test-MethodReferencesMember -Method $m -DeclaringTypeName "CommonReferences" -MemberName "bucketItem") -and
+                    (Test-MethodReferencesMember -Method $m -DeclaringTypeName "CommonReferences" -MemberName "bucketOfWaterItem")) {
+                    $names += $m.Name
+                }
+            }
+            if ($names.Count -gt 0) {
+                return [pscustomobject]@{ Found = $true; Symbol = ("{0} target(s): {1}" -f $names.Count, (($names | Sort-Object) -join ", ")) }
+            }
+            return [pscustomobject]@{ Found = $false; Symbol = "<no well water methods>" }
+        }
+
+        "il_crafter_bucket" {
+            $names = @()
+            foreach ($m in $type.GetMethods($declaredInstanceFlags)) {
+                if ($m.ReturnType -ne [void]) { continue }
+                $ps = $m.GetParameters()
+                if ($ps.Length -ne 2 -or $ps[0].ParameterType -ne [int] -or $ps[1].ParameterType.Name -ne "ItemAmount") { continue }
+                if (Test-MethodReferencesMember -Method $m -DeclaringTypeName "PlayerInventory" -MemberName "AddItems") {
+                    $names += $m.Name
+                }
+            }
+            if ($names.Count -gt 0) {
+                return [pscustomobject]@{ Found = $true; Symbol = ("{0} target(s): {1}" -f $names.Count, (($names | Sort-Object) -join ", ")) }
+            }
+            return [pscustomobject]@{ Found = $false; Symbol = "<no crafter bucket methods>" }
+        }
+
+        default {
+            return [pscustomobject]@{ Found = $false; Symbol = "<unknown strategy: $($Binding.strategy)>" }
         }
     }
-
-    return $false
 }
 
-# Mirrors TRBarrels.AgingLevelAccessor dynamic IL fallback: an int property on FoodInstance whose
-# setter loads ldc.i4.4 (0x1A) and NOT ldc.i4.5 (0x1B).
-function Test-FoodInstanceDynamicAgingProperty {
-    $type = Get-TypeSafe "FoodInstance"
-    if (-not $type) { return $false }
-
-    foreach ($prop in $type.GetProperties($declaredInstanceFlags)) {
-        if ($prop.PropertyType -ne [int] -or $prop.GetIndexParameters().Count -ne 0) { continue }
-        $getter = $prop.GetGetMethod($true)
-        $setter = $prop.GetSetMethod($true)
-        if (-not $getter -or -not $setter) { continue }
-        $body = $setter.GetMethodBody()
-        if ($body -eq $null) { continue }
-        $il = $body.GetILAsByteArray()
-        if ($il.Length -eq 0 -or $il.Length -gt 48) { continue }
-        $hasFour = $false
-        $hasFive = $false
-        foreach ($b in $il) {
-            if ($b -eq 0x1A) { $hasFour = $true }
-            elseif ($b -eq 0x1B) { $hasFive = $true }
-        }
-        if ($hasFour -and -not $hasFive) { return $true }
-    }
-    return $false
-}
-
-$targets = @(
-    # TRTracker
-    [pscustomobject]@{ Plugin = "TRTracker"; Check = "TavernManager static singleton field"; Found = Test-StaticFieldOfType -TypeName "TavernManager" -ValueTypeName "TavernManager" },
-    [pscustomobject]@{ Plugin = "TRTracker"; Check = "TavernServiceManager static singleton field"; Found = Test-StaticFieldOfType -TypeName "TavernServiceManager" -ValueTypeName "TavernServiceManager" },
-    [pscustomobject]@{ Plugin = "TRTracker"; Check = "TavernZonesManager static singleton field"; Found = Test-StaticFieldOfType -TypeName "TavernZonesManager" -ValueTypeName "TavernZonesManager" },
-    [pscustomobject]@{ Plugin = "TRTracker"; Check = "WorldTime GameDate source"; Found = Test-StaticMemberOfType -TypeName "WorldTime" -ValueTypeName "GameDate" },
-    [pscustomobject]@{ Plugin = "TRTracker"; Check = "WorldTime multiplier field"; Found = Test-MemberByName -TypeName "WorldTime" -MemberName "multiplier" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRTracker"; Check = "WorldTime.SetTimeMultiplier"; Found = Test-MemberByName -TypeName "WorldTime" -MemberName "SetTimeMultiplier" -MemberKind "Method" },
-    [pscustomobject]@{ Plugin = "TRTracker"; Check = "Money.GetGold / GetSilver / GetCopper"; Found = ((Test-MemberByName -TypeName "Money" -MemberName "GetGold" -MemberKind "Method") -and (Test-MemberByName -TypeName "Money" -MemberName "GetSilver" -MemberKind "Method") -and (Test-MemberByName -TypeName "Money" -MemberName "GetCopper" -MemberKind "Method")) },
-    [pscustomobject]@{ Plugin = "TRTracker"; Check = "TavernReputation.GetMilestone / GetReputationExp / GetReputationExpMax"; Found = ((Test-MemberByName -TypeName "TavernReputation" -MemberName "GetMilestone" -MemberKind "Method") -and (Test-MemberByName -TypeName "TavernReputation" -MemberName "GetReputationExp" -MemberKind "Method") -and (Test-MemberByName -TypeName "TavernReputation" -MemberName "GetReputationExpMax" -MemberKind "Method")) },
-    [pscustomobject]@{ Plugin = "TRTracker"; Check = "TavernManager._open field"; Found = Test-MemberByName -TypeName "TavernManager" -MemberName "_open" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRTracker"; Check = "TavernManager heat property"; Found = Test-InstancePropertyOfType -TypeName "TavernManager" -ValueTypeName "HeatLevel" },
-    [pscustomobject]@{ Plugin = "TRTracker"; Check = "TavernManager dirt property"; Found = Test-InstancePropertyOfType -TypeName "TavernManager" -ValueTypeName "DirtLevel" },
-
-    # TRBar
-    [pscustomobject]@{ Plugin = "TRBar"; Check = "DrinkDispensersManager singleton + allDrinkDispensers"; Found = ((Test-StaticFieldOfType -TypeName "DrinkDispensersManager" -ValueTypeName "DrinkDispensersManager") -and (Test-MemberByName -TypeName "DrinkDispensersManager" -MemberName "allDrinkDispensers" -MemberKind "Field")) },
-    [pscustomobject]@{ Plugin = "TRBar"; Check = "DrinkDispenser slots + _spriteColor"; Found = ((Test-MemberByName -TypeName "DrinkDispenser" -MemberName "slots" -MemberKind "Field") -and (Test-MemberByName -TypeName "DrinkDispenser" -MemberName "_spriteColor" -MemberKind "Field")) },
-    [pscustomobject]@{ Plugin = "TRBar"; Check = "BarMenuInventory.GetInstance"; Found = Test-MemberByName -TypeName "BarMenuInventory" -MemberName "GetInstance" -MemberKind "Method" },
-    [pscustomobject]@{ Plugin = "TRBar"; Check = "Food.halloweenFood"; Found = Test-MemberByName -TypeName "Food" -MemberName "halloweenFood" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRBar"; Check = "HalloweenEvent static singleton field"; Found = Test-StaticFieldOfType -TypeName "HalloweenEvent" -ValueTypeName "HalloweenEvent" },
-    [pscustomobject]@{ Plugin = "TRBar"; Check = "Trends static singleton + HasUnlockedTrends + IsTrendingMeal + IsUnpopularTrendingMeal"; Found = ((Test-StaticFieldOfType -TypeName "Trends" -ValueTypeName "Trends") -and (Test-MemberByName -TypeName "Trends" -MemberName "HasUnlockedTrends" -MemberKind "Method") -and (Test-MemberByName -TypeName "Trends" -MemberName "IsTrendingMeal" -MemberKind "Method") -and (Test-MemberByName -TypeName "Trends" -MemberName "IsUnpopularTrendingMeal" -MemberKind "Method")) },
-    [pscustomobject]@{ Plugin = "TRBar"; Check = "Slot.Stack property"; Found = Test-MemberByName -TypeName "Slot" -MemberName "Stack" -MemberKind "Property" },
-
-    # TRBarrels
-    [pscustomobject]@{ Plugin = "TRBarrels"; Check = "WorldTime absolute time source (UInt64)"; Found = Test-StaticMemberOfType -TypeName "WorldTime" -ValueTypeName "UInt64" },
-    [pscustomobject]@{ Plugin = "TRBarrels"; Check = "AgingBarrel.inputSlot + timer + OnEnable + OnDisable"; Found = ((Test-MemberByName -TypeName "AgingBarrel" -MemberName "inputSlot" -MemberKind "Field") -and (Test-MemberByName -TypeName "AgingBarrel" -MemberName "timer" -MemberKind "Field") -and (Test-MemberByName -TypeName "AgingBarrel" -MemberName "OnEnable" -MemberKind "Method") -and (Test-MemberByName -TypeName "AgingBarrel" -MemberName "OnDisable" -MemberKind "Method")) },
-    [pscustomobject]@{ Plugin = "TRBarrels"; Check = "Timer.totalMinToFinish + dateStartedMin"; Found = ((Test-MemberByName -TypeName "Timer" -MemberName "totalMinToFinish" -MemberKind "Field") -and (Test-MemberByName -TypeName "Timer" -MemberName "dateStartedMin" -MemberKind "Field")) },
-    [pscustomobject]@{ Plugin = "TRBarrels"; Check = "FoodInstance aging-level member (0.7.7.6 canary: FGAHADLHIDO)"; Found = ((Test-MemberByName -TypeName "FoodInstance" -MemberName "FGAHADLHIDO" -MemberKind "Property") -or (Test-MemberByName -TypeName "FoodInstance" -MemberName "FGAHADLHIDO" -MemberKind "Field")) },
-    [pscustomobject]@{ Plugin = "TRBarrels"; Check = "FoodInstance aging-level dynamic IL fallback"; Found = Test-FoodInstanceDynamicAgingProperty },
-
-    # TRStats
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "CustomerStateEatingAtTable.EnterState + CustomerStateBase Customer field"; Found = ((Test-MemberByName -TypeName "CustomerStateEatingAtTable" -MemberName "EnterState" -MemberKind "Method") -and (Test-InstanceFieldOfType -TypeName "CustomerStateBase" -ValueTypeName "Customer")) },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "Barworker.Start + OnDestroy + static singleton"; Found = ((Test-MemberByName -TypeName "Barworker" -MemberName "Start" -MemberKind "Method") -and (Test-MemberByName -TypeName "Barworker" -MemberName "OnDestroy" -MemberKind "Method") -and (Test-StaticFieldOfType -TypeName "Barworker" -ValueTypeName "Barworker")) },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "Employee.Start + OnDestroy"; Found = ((Test-MemberByName -TypeName "Employee" -MemberName "Start" -MemberKind "Method") -and (Test-MemberByName -TypeName "Employee" -MemberName "OnDestroy" -MemberKind "Method")) },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "CropSetter crop property + Growable._currentGrowState"; Found = ((Test-InstancePropertyOfType -TypeName "CropSetter" -ValueTypeName "Crop") -and (Test-MemberByName -TypeName "Growable" -MemberName "_currentGrowState" -MemberKind "Field")) },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "FertileSoil.ChangeCropAppearanceIfWatered"; Found = Test-MemberByName -TypeName "FertileSoil" -MemberName "ChangeCropAppearanceIfWatered" -MemberKind "Method" },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "Crafter.fuel + SetFuel + arcaneCrafter + dynamic fuel writers"; Found = ((Test-MemberByName -TypeName "Crafter" -MemberName "fuel" -MemberKind "Field") -and (Test-MemberByName -TypeName "Crafter" -MemberName "SetFuel" -MemberKind "Method") -and (Test-MemberByName -TypeName "Crafter" -MemberName "arcaneCrafter" -MemberKind "Field") -and ((Get-FuelWriterCount -TypeName "Crafter") -gt 0)) },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "MagicBookStand.fuel + SetFuel + dynamic fuel writers"; Found = ((Test-MemberByName -TypeName "MagicBookStand" -MemberName "fuel" -MemberKind "Field") -and (Test-MemberByName -TypeName "MagicBookStand" -MemberName "SetFuel" -MemberKind "Method") -and ((Get-FuelWriterCount -TypeName "MagicBookStand") -gt 0)) },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "Fuel.isMagical + fuelAmount + ItemDatabase.items + DroppedItem.SpawnDroppedItem"; Found = ((Test-MemberByName -TypeName "Fuel" -MemberName "isMagical" -MemberKind "Field") -and (Test-MemberByName -TypeName "Fuel" -MemberName "fuelAmount" -MemberKind "Field") -and (Test-MemberByName -TypeName "ItemDatabase" -MemberName "items" -MemberKind "Field") -and (Test-MemberByName -TypeName "DroppedItem" -MemberName "SpawnDroppedItem" -MemberKind "Method")) },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "Item factory overridden by Fuel & Food"; Found = ((Test-ItemFactoryOverride -ItemTypeName "Fuel") -and (Test-ItemFactoryOverride -ItemTypeName "Food")) },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "Dynamic crafter bucket-return + well water targets"; Found = ((Test-CrafterReturnBucketTargets) -and (Test-WellWaterTargets)) },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "CommonReferences static singleton + bucket items"; Found = ((Test-StaticFieldOfType -TypeName "CommonReferences" -ValueTypeName "CommonReferences") -and (Test-MemberByName -TypeName "CommonReferences" -MemberName "bucketItem" -MemberKind "Field") -and (Test-MemberByName -TypeName "CommonReferences" -MemberName "bucketOfWaterItem" -MemberKind "Field")) },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "AnimalFeeder methods and fields"; Found = ((Test-MemberByName -TypeName "AnimalFeeder" -MemberName "CanFillWithWater" -MemberKind "Method") -and (Test-MemberByName -TypeName "AnimalFeederWater" -MemberName "FillFeeder" -MemberKind "Method") -and (Test-MemberByName -TypeName "AnimalFeederWaterHenHouse" -MemberName "currentAmount" -MemberKind "Field") -and (Test-MemberByName -TypeName "AnimalFeeder" -MemberName "maxAmount" -MemberKind "Field")) },
-    [pscustomobject]@{ Plugin = "TRStats"; Check = "MinePiecePool prewarm bool field + MinePiece._minePieceID"; Found = ((Test-InstanceFieldOfType -TypeName "MinePiecePool" -ValueTypeName "Boolean") -and (Test-MemberByName -TypeName "MinePiece" -MemberName "_minePieceID" -MemberKind "Field")) },
-
-    # TRAutoloader
-    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "FoodInstance cached-price field (0.7.7.6 canary: CFFANFCMBPL)"; Found = Test-MemberByName -TypeName "FoodInstance" -MemberName "CFFANFCMBPL" -MemberKind "Field" },
-    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "FoodInstance Price-typed field fallback"; Found = Test-InstanceFieldOfType -TypeName "FoodInstance" -ValueTypeName "Price" },
-    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "DrinkDispensersManager + BanquetDrinksManager fast lookups"; Found = ((Test-MemberByName -TypeName "DrinkDispensersManager" -MemberName "allDrinkDispensers" -MemberKind "Field") -and (Test-MemberByName -TypeName "BanquetDrinksManager" -MemberName "instance" -MemberKind "Field") -and (Test-MemberByName -TypeName "BanquetDrinksManager" -MemberName "banquetBarrels" -MemberKind "Field")) },
-    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "Container.CanFitItems + AddItemInstances"; Found = ((Test-MemberByName -TypeName "Container" -MemberName "CanFitItems" -MemberKind "Method") -and (Test-MemberByName -TypeName "Container" -MemberName "AddItemInstances" -MemberKind "Method")) },
-    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "DrinkDispenser.isBeerTap + slots + DrinkDispenserContainerUpdated"; Found = ((Test-MemberByName -TypeName "DrinkDispenser" -MemberName "isBeerTap" -MemberKind "Field") -and (Test-MemberByName -TypeName "DrinkDispenser" -MemberName "slots" -MemberKind "Field") -and (Test-MemberByName -TypeName "DrinkDispenser" -MemberName "DrinkDispenserContainerUpdated" -MemberKind "Field")) },
-    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "BanquetBarrel.slots + Placeable.guidString + ItemContainer.bigContainer"; Found = ((Test-MemberByName -TypeName "BanquetBarrel" -MemberName "slots" -MemberKind "Field") -and (Test-MemberByName -TypeName "Placeable" -MemberName "guidString" -MemberKind "Field") -and (Test-MemberByName -TypeName "ItemContainer" -MemberName "bigContainer" -MemberKind "Field")) },
-    [pscustomobject]@{ Plugin = "TRAutoloader"; Check = "OnlineManager + OnlineSlotsManager multiplayer sync"; Found = ((Test-MemberByName -TypeName "OnlineManager" -MemberName "PlayingOnline" -MemberKind "Method") -and (Test-MemberByName -TypeName "OnlineManager" -MemberName "IsMasterClient" -MemberKind "Method") -and (Test-MemberByName -TypeName "OnlineSlotsManager" -MemberName "instance" -MemberKind "Field") -and (Test-MemberByName -TypeName "OnlineSlotsManager" -MemberName "SendSlot" -MemberKind "Method")) }
-)
-
-Write-Host "Live assembly obfuscation audit" -ForegroundColor Cyan
+Write-Host "Live assembly durable bindings audit" -ForegroundColor Cyan
+Write-Host ("Manifest: {0} (Game v{1}, Mods v{2})" -f $ManifestPath, $manifest.supportedGameVersion, $manifest.modSuiteVersion) -ForegroundColor Cyan
 Write-Host "Assembly: $AssemblyPath" -ForegroundColor Cyan
 Write-Host ""
 
-$missing = @($targets | Where-Object { -not $_.Found })
+$broken = @()
+$renamed = @()
+$manifestChanged = $false
 
-foreach ($target in $targets) {
-    $status = if ($target.Found) { "FOUND" } else { "MISSING" }
-    $color = if ($target.Found) { "Green" } else { "Red" }
-    Write-Host ("[{0}] {1} :: {2}" -f $status, $target.Plugin, $target.Check) -ForegroundColor $color
+foreach ($b in $manifest.bindings) {
+    $res = Resolve-Binding -Binding $b
+    $prev = [string]$b.lastObservedSymbol
+
+    if (-not $res.Found) {
+        $broken += [pscustomobject]@{ Id = $b.id; Plugins = ($b.plugins -join ","); Type = $b.type; Detail = $res.Symbol }
+        Write-Host ("[BROKEN]  {0,-32} | {1} -> {2}" -f $b.id, $b.type, $res.Symbol) -ForegroundColor Red
+    } elseif (-not [string]::IsNullOrEmpty($prev) -and $prev -ne $res.Symbol) {
+        $renamed += [pscustomobject]@{ Id = $b.id; From = $prev; To = $res.Symbol }
+        Write-Host ("[HEALED]  {0,-32} | {1} -> {2} (was: {3})" -f $b.id, $b.type, $res.Symbol, $prev) -ForegroundColor Yellow
+        if ($WriteObserved) {
+            $b.lastObservedSymbol = $res.Symbol
+            $manifestChanged = $true
+        }
+    } else {
+        Write-Host ("[OK]      {0,-32} | {1} -> {2}" -f $b.id, $b.type, $res.Symbol) -ForegroundColor Green
+        if ($WriteObserved -and $prev -ne $res.Symbol) {
+            $b.lastObservedSymbol = $res.Symbol
+            $manifestChanged = $true
+        }
+    }
+}
+
+if ($WriteObserved -and $manifestChanged -and $broken.Count -eq 0) {
+    $jsonOut = $manifest | ConvertTo-Json -Depth 10
+    Set-Content -LiteralPath $ManifestPath -Value $jsonOut -Encoding UTF8
+    Write-Host ""
+    Write-Host "Updated observed symbols in $ManifestPath" -ForegroundColor Cyan
 }
 
 Write-Host ""
-if ($missing.Count -eq 0) {
-    Write-Host ("All {0} tracked live-assembly checks passed." -f $targets.Count) -ForegroundColor Green
+$total = @($manifest.bindings).Count
+$durableCount = @($manifest.bindings | Where-Object { $_.durable }).Count
+if ($broken.Count -eq 0) {
+    Write-Host ("All {0} bindings resolved ({1} auto-healing durable, {2} auto-adapted renames)." -f $total, $durableCount, $renamed.Count) -ForegroundColor Green
     exit 0
 } else {
-    Write-Host ("Missing checks: {0}" -f $missing.Count) -ForegroundColor Red
-    $missing | ForEach-Object {
-        Write-Host ("- {0} :: {1}" -f $_.Plugin, $_.Check) -ForegroundColor Red
+    Write-Host ("Broken bindings: {0} of {1}" -f $broken.Count, $total) -ForegroundColor Red
+    foreach ($item in $broken) {
+        Write-Host ("- {0} [{1}] ({2}): {3}" -f $item.Id, $item.Plugins, $item.Type, $item.Detail) -ForegroundColor Red
     }
     exit 1
 }

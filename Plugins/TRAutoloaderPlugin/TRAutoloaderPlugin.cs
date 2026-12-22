@@ -725,7 +725,6 @@ namespace TRAutoloaderPlugin
 
     public static class BarAutoloaderService
     {
-        private const string KnownPriceField = "CFFANFCMBPL";
         private const float MaxAssignDistance = 4.5f;
         private const float GameplayWarmupSeconds = 10f;
         private const float AssignmentDelaySeconds = 1.5f;
@@ -770,25 +769,7 @@ namespace TRAutoloaderPlugin
 
         private static readonly HashSet<long> _drinkCompatibilityCache = new HashSet<long>();
         private static readonly Dictionary<long, float> _drinkRejectCooldowns = new Dictionary<long, float>();
-        private static readonly Dictionary<string, MethodInfo> _itemCloneMethodCache = new Dictionary<string, MethodInfo>();
-        private static readonly Dictionary<Type, MethodInfo> _itemFactoryMethodCache = new Dictionary<Type, MethodInfo>();
-        private static readonly Dictionary<Type, FieldInfo> _priceFieldCache = new Dictionary<Type, FieldInfo>();
         private static readonly Dictionary<Item, string> _itemLabelCache = new Dictionary<Item, string>(64);
-
-        private static readonly FieldInfo ItemContainerPlaceableField =
-            typeof(ItemContainer).GetField("_placeable", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-        private static readonly FieldInfo ItemInstanceItemField =
-            typeof(ItemInstance).GetField("item", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-        private static readonly FieldInfo ItemIdField =
-            typeof(Item).GetField("id", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-        private static readonly FieldInfo ContainerUIPlaceableField =
-            FastReflection.FindInstanceFieldOfType(typeof(ContainerUI), typeof(Placeable));
-        private static readonly PropertyInfo ContainerUICurrentContainerProperty =
-            FastReflection.FindInstancePropertyOfType(typeof(ContainerUI), typeof(Container));
-        private static readonly MethodInfo PlaceableUniqueIdGetter =
-            typeof(Placeable).GetMethod("get_uniqueId", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-        private static readonly PropertyInfo ItemContainerPlaceableProperty =
-            FastReflection.FindInstancePropertyOfType(typeof(ItemContainer), typeof(Placeable));
 
         public static void NotifySceneLoaded(string sceneName)
         {
@@ -1636,83 +1617,7 @@ namespace TRAutoloaderPlugin
 
         private static ItemInstance CloneItemInstance(ItemInstance source)
         {
-            Item item = GetInstanceItem(source);
-            if (source == null || item == null) return null;
-
-            try
-            {
-                MethodInfo cloneMethod = GetItemCloneMethod(item.GetType(), source.GetType());
-                ItemInstance clone = cloneMethod != null ? cloneMethod.Invoke(item, new object[] { source }) as ItemInstance : null;
-                if (clone != null) return clone;
-            }
-            catch { }
-
-            try
-            {
-                MethodInfo factoryMethod = GetItemFactoryMethod(item.GetType());
-                ItemInstance created = factoryMethod != null ? factoryMethod.Invoke(item, null) as ItemInstance : null;
-                if (created != null) return created;
-            }
-            catch { }
-
-            return null;
-        }
-
-        private static MethodInfo GetItemCloneMethod(Type itemType, Type sourceType)
-        {
-            if (itemType == null || sourceType == null) return null;
-
-            string key = itemType.FullName + "|" + sourceType.FullName;
-            MethodInfo cached;
-            if (_itemCloneMethodCache.TryGetValue(key, out cached)) return cached;
-
-            MethodInfo fallback = null;
-            MethodInfo[] methods = itemType.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-            for (int i = 0; i < methods.Length; i++)
-            {
-                MethodInfo method = methods[i];
-                if (!typeof(ItemInstance).IsAssignableFrom(method.ReturnType)) continue;
-                ParameterInfo[] parameters = method.GetParameters();
-                if (parameters.Length != 1) continue;
-                if (!parameters[0].ParameterType.IsAssignableFrom(sourceType)) continue;
-
-                if (method.DeclaringType == itemType)
-                {
-                    _itemCloneMethodCache[key] = method;
-                    return method;
-                }
-                if (fallback == null) fallback = method;
-            }
-
-            _itemCloneMethodCache[key] = fallback;
-            return fallback;
-        }
-
-        private static MethodInfo GetItemFactoryMethod(Type itemType)
-        {
-            if (itemType == null) return null;
-
-            MethodInfo cached;
-            if (_itemFactoryMethodCache.TryGetValue(itemType, out cached)) return cached;
-
-            MethodInfo fallback = null;
-            MethodInfo[] methods = itemType.GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-            for (int i = 0; i < methods.Length; i++)
-            {
-                MethodInfo method = methods[i];
-                if (!typeof(ItemInstance).IsAssignableFrom(method.ReturnType)) continue;
-                if (method.GetParameters().Length != 0) continue;
-
-                if (method.DeclaringType == itemType)
-                {
-                    _itemFactoryMethodCache[itemType] = method;
-                    return method;
-                }
-                if (fallback == null) fallback = method;
-            }
-
-            _itemFactoryMethodCache[itemType] = fallback;
-            return fallback;
+            return GameBindings.CloneItemInstance(source);
         }
 
         private static void AppendLoaderSummary(StringBuilder sb, string key, ref ItemContainer cachedContainer, ref string cachedKey, ref float nextResolveTime, bool requireDiningRoom)
@@ -1790,23 +1695,18 @@ namespace TRAutoloaderPlugin
 
         private static int GetItemId(ItemInstance instance)
         {
-            return GetItemId(GetInstanceItem(instance));
+            return GameBindings.GetItemId(instance);
         }
 
         private static int GetItemId(Item item)
         {
-            try
-            {
-                if (item == null || ItemIdField == null) return -1;
-                return (int)ItemIdField.GetValue(item);
-            }
-            catch { return -1; }
+            return GameBindings.GetItemId(item);
         }
 
         // O(1) static-field check — zero FindObjectOfType<HalloweenEvent> scans.
         private static bool IsHalloweenActive()
         {
-            return FastReflection.GetStaticFieldSingleton<HalloweenEvent>() != null;
+            return GameBindings.GetHalloweenEvent() != null;
         }
 
         private static Trends GetActiveTrends()
@@ -1815,7 +1715,7 @@ namespace TRAutoloaderPlugin
             {
                 if (Trends.HasUnlockedTrends())
                 {
-                    return FastReflection.GetStaticFieldSingleton<Trends>();
+                    return GameBindings.GetTrends();
                 }
             }
             catch { }
@@ -1866,20 +1766,12 @@ namespace TRAutoloaderPlugin
         {
             if (instance == null) return 0;
 
-            try
+            Price cachedPrice;
+            if (GameBindings.TryGetCachedPrice(instance, out cachedPrice))
             {
-                FieldInfo priceField = GetCachedPriceField(instance.GetType());
-                if (priceField != null)
-                {
-                    object boxed = priceField.GetValue(instance);
-                    if (boxed is Price)
-                    {
-                        int total = GetPriceValue((Price)boxed);
-                        if (total > 0) return total;
-                    }
-                }
+                int total = GetPriceValue(cachedPrice);
+                if (total > 0) return total;
             }
-            catch { }
 
             try
             {
@@ -1894,23 +1786,6 @@ namespace TRAutoloaderPlugin
             catch { }
 
             return 0;
-        }
-
-        // Resolves FoodInstance's cached-price field once per runtime type. Checks the 0.7.7.6 name
-        // (CFFANFCMBPL) first, then falls back to locating the instance field of type Price so
-        // future obfuscation passes continue working automatically.
-        private static FieldInfo GetCachedPriceField(Type type)
-        {
-            FieldInfo field;
-            if (_priceFieldCache.TryGetValue(type, out field)) return field;
-
-            field = FindFieldOnType(type, KnownPriceField);
-            if (field == null || field.FieldType != typeof(Price))
-            {
-                field = FastReflection.FindInstanceFieldOfType(type, typeof(Price));
-            }
-            _priceFieldCache[type] = field;
-            return field;
         }
 
         private static int GetPriceValue(Price price)
@@ -2036,32 +1911,12 @@ namespace TRAutoloaderPlugin
 
         private static Item GetInstanceItem(ItemInstance instance)
         {
-            try
-            {
-                if (instance == null || ItemInstanceItemField == null) return null;
-                return ItemInstanceItemField.GetValue(instance) as Item;
-            }
-            catch { return null; }
+            return GameBindings.GetInstanceItem(instance);
         }
 
         private static Placeable GetContainerPlaceable(ItemContainer container)
         {
-            try
-            {
-                if (container == null) return null;
-                if (ItemContainerPlaceableProperty != null)
-                {
-                    Placeable propertyPlaceable = ItemContainerPlaceableProperty.GetValue(container, null) as Placeable;
-                    if (propertyPlaceable != null) return propertyPlaceable;
-                }
-                if (ItemContainerPlaceableField != null)
-                {
-                    Placeable fieldPlaceable = ItemContainerPlaceableField.GetValue(container) as Placeable;
-                    if (fieldPlaceable != null) return fieldPlaceable;
-                }
-            }
-            catch { }
-            return null;
+            return GameBindings.GetContainerPlaceable(container);
         }
 
         private static ItemContainer TryGetOpenContainer()
@@ -2079,16 +1934,8 @@ namespace TRAutoloaderPlugin
 
         private static ItemContainer TryGetOpenContainer(ContainerUI ui)
         {
-            try
-            {
-                if (ui == null || !ui.isActiveAndEnabled || !ui.gameObject.activeInHierarchy) return null;
-                if (ContainerUICurrentContainerProperty != null)
-                {
-                    return ContainerUICurrentContainerProperty.GetValue(ui, null) as ItemContainer;
-                }
-            }
-            catch { }
-            return null;
+            if (ui == null || !ui.isActiveAndEnabled || !ui.gameObject.activeInHierarchy) return null;
+            return GameBindings.GetCurrentContainer(ui) as ItemContainer;
         }
 
         private static bool IsAssignableContainer(ItemContainer container)
@@ -2137,28 +1984,15 @@ namespace TRAutoloaderPlugin
 
         private static Placeable TryGetContainerUIPlaceable(ContainerUI ui, ItemContainer container)
         {
-            try
-            {
-                if (ui == null || ContainerUICurrentContainerProperty == null) return null;
-                Container current = ContainerUICurrentContainerProperty.GetValue(ui, null) as Container;
-                if (!object.ReferenceEquals(current, container)) return null;
-                if (ContainerUIPlaceableField != null)
-                {
-                    return ContainerUIPlaceableField.GetValue(ui) as Placeable;
-                }
-            }
-            catch { }
-            return null;
+            if (ui == null) return null;
+            Container current = GameBindings.GetCurrentContainer(ui);
+            if (!object.ReferenceEquals(current, container)) return null;
+            return GameBindings.GetContainerUIPlaceable(ui);
         }
 
         private static int GetPlaceableUniqueId(Placeable placeable)
         {
-            try
-            {
-                if (placeable == null || PlaceableUniqueIdGetter == null) return 0;
-                return (int)PlaceableUniqueIdGetter.Invoke(placeable, null);
-            }
-            catch { return 0; }
+            return GameBindings.GetPlaceableUniqueId(placeable);
         }
 
         private static void CacheLoaderReference(ConfigEntry<string> entry, ItemContainer container, string key)
@@ -2175,17 +2009,6 @@ namespace TRAutoloaderPlugin
                 _cachedDrinkLoaderKey = key;
                 _nextDrinkLoaderResolveTime = 0f;
             }
-        }
-
-        private static FieldInfo FindFieldOnType(Type type, string name)
-        {
-            while (type != null)
-            {
-                FieldInfo field = type.GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                if (field != null) return field;
-                type = type.BaseType;
-            }
-            return null;
         }
 
         private static void SetStatus(string message, bool logToDisk)
@@ -2213,6 +2036,6 @@ namespace TRAutoloaderPlugin
     {
         public const string PLUGIN_GUID = "com.lolaiur.trautoloader";
         public const string PLUGIN_NAME = "TR Autoloader";
-        public const string PLUGIN_VERSION = "2.5.1";
+        public const string PLUGIN_VERSION = "2.5.2";
     }
 }

@@ -4,209 +4,14 @@ using HarmonyLib;
 using UnityEngine;
 using BepInEx.Configuration;
 using System.Reflection;
-using System.Reflection.Emit;
 using TRShared;
 
 namespace TRStats
 {
-    internal static class PatchTargetFinder
-    {
-        private static readonly OpCode[] OneByteOpCodes = new OpCode[0x100];
-        private static readonly OpCode[] TwoByteOpCodes = new OpCode[0x100];
-
-        static PatchTargetFinder()
-        {
-            foreach (FieldInfo field in typeof(OpCodes).GetFields(BindingFlags.Public | BindingFlags.Static))
-            {
-                OpCode op = (OpCode)field.GetValue(null);
-                ushort value = (ushort)op.Value;
-                if (value < 0x100) OneByteOpCodes[value] = op;
-                else if ((value & 0xff00) == 0xfe00) TwoByteOpCodes[value & 0xff] = op;
-            }
-        }
-
-        public static IEnumerable<MethodBase> FindWellWaterMethods()
-        {
-            foreach (MethodInfo method in typeof(Well).GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
-            {
-                if (method.ReturnType != typeof(bool)) continue;
-
-                ParameterInfo[] parameters = method.GetParameters();
-                if (parameters.Length != 1 || parameters[0].ParameterType != typeof(int)) continue;
-
-                if (MethodReferences(method, "CommonReferences", "bucketItem") &&
-                    MethodReferences(method, "CommonReferences", "bucketOfWaterItem"))
-                {
-                    yield return method;
-                }
-            }
-        }
-
-        public static IEnumerable<MethodBase> FindCrafterReturnBucketMethods()
-        {
-            foreach (MethodInfo method in typeof(Crafter).GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
-            {
-                if (method.ReturnType != typeof(void)) continue;
-
-                ParameterInfo[] parameters = method.GetParameters();
-                if (parameters.Length != 2) continue;
-                if (parameters[0].ParameterType != typeof(int) || parameters[1].ParameterType != typeof(ItemAmount)) continue;
-
-                if (MethodReferences(method, "PlayerInventory", "AddItems"))
-                {
-                    yield return method;
-                }
-            }
-        }
-
-        // Every method on a fuel host that stores to its fuel field with the (int amount, bool sync)
-        // shape. The obfuscator emits renamed copies of SetFuel and the game calls several of them,
-        // so patching SetFuel by name alone lets part of the spending through.
-        public static IEnumerable<MethodBase> FindFuelWriters(Type hostType)
-        {
-            List<MethodBase> found = new List<MethodBase>();
-            foreach (MethodInfo method in hostType.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
-            {
-                if (method.ReturnType != typeof(void)) continue;
-
-                ParameterInfo[] parameters = method.GetParameters();
-                if (parameters.Length != 2) continue;
-                if (parameters[0].ParameterType != typeof(int) || parameters[1].ParameterType != typeof(bool)) continue;
-
-                if (MethodStoresField(method, hostType.Name, "fuel")) found.Add(method);
-            }
-
-            if (found.Count == 0)
-            {
-                MethodInfo setFuel = hostType.GetMethod("SetFuel", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-                if (setFuel != null) found.Add(setFuel);
-            }
-            return found;
-        }
-
-        private static bool MethodStoresField(MethodInfo method, string declaringTypeName, string fieldName)
-        {
-            MethodBody body = method.GetMethodBody();
-            if (body == null) return false;
-
-            byte[] il = body.GetILAsByteArray();
-            Module module = method.Module;
-            int index = 0;
-
-            while (index < il.Length)
-            {
-                OpCode op;
-                byte value = il[index++];
-                if (value == 0xfe) op = TwoByteOpCodes[il[index++]];
-                else op = OneByteOpCodes[value];
-
-                int operandStart = index;
-                int operandSize = GetOperandSize(op.OperandType, il, operandStart);
-
-                if (op == OpCodes.Stfld)
-                {
-                    FieldInfo field = null;
-                    try { field = module.ResolveField(BitConverter.ToInt32(il, operandStart)); } catch { }
-                    if (field != null &&
-                        field.DeclaringType != null &&
-                        field.DeclaringType.Name == declaringTypeName &&
-                        field.Name == fieldName)
-                    {
-                        return true;
-                    }
-                }
-
-                index += operandSize;
-            }
-
-            return false;
-        }
-
-        private static bool MethodReferences(MethodInfo method, string declaringTypeName, string memberName)
-        {
-            MethodBody body = method.GetMethodBody();
-            if (body == null) return false;
-
-            byte[] il = body.GetILAsByteArray();
-            Module module = method.Module;
-            int index = 0;
-
-            while (index < il.Length)
-            {
-                OpCode op;
-                byte value = il[index++];
-                if (value == 0xfe) op = TwoByteOpCodes[il[index++]];
-                else op = OneByteOpCodes[value];
-
-                int operandStart = index;
-                int operandSize = GetOperandSize(op.OperandType, il, operandStart);
-
-                if (op.OperandType == OperandType.InlineField ||
-                    op.OperandType == OperandType.InlineMethod ||
-                    op.OperandType == OperandType.InlineTok)
-                {
-                    MemberInfo member = null;
-                    try
-                    {
-                        int token = BitConverter.ToInt32(il, operandStart);
-                        member = op.OperandType == OperandType.InlineField
-                            ? (MemberInfo)module.ResolveField(token)
-                            : module.ResolveMember(token);
-                    }
-                    catch { }
-
-                    if (member != null &&
-                        member.DeclaringType != null &&
-                        member.DeclaringType.Name == declaringTypeName &&
-                        member.Name == memberName)
-                    {
-                        return true;
-                    }
-                }
-
-                index += operandSize;
-            }
-
-            return false;
-        }
-
-        private static int GetOperandSize(OperandType operandType, byte[] il, int index)
-        {
-            switch (operandType)
-            {
-                case OperandType.InlineNone:
-                    return 0;
-                case OperandType.ShortInlineBrTarget:
-                case OperandType.ShortInlineI:
-                case OperandType.ShortInlineVar:
-                    return 1;
-                case OperandType.InlineVar:
-                    return 2;
-                case OperandType.InlineI:
-                case OperandType.InlineBrTarget:
-                case OperandType.InlineField:
-                case OperandType.InlineMethod:
-                case OperandType.InlineSig:
-                case OperandType.InlineString:
-                case OperandType.InlineTok:
-                case OperandType.InlineType:
-                case OperandType.ShortInlineR:
-                    return 4;
-                case OperandType.InlineI8:
-                case OperandType.InlineR:
-                    return 8;
-                case OperandType.InlineSwitch:
-                    return 4 + (BitConverter.ToInt32(il, index) * 4);
-                default:
-                    return 0;
-            }
-        }
-    }
-
     /// <summary>
     /// Harmony patches for modifying game stats, cheats, and event-driven staff/customer hooks.
-    /// Hot-path patches read plain static fields synced from ConfigEntry values to eliminate
-    /// config-wrapper lookups and scene polling on every game frame.
+    /// All obfuscation-resilient reflection and structural IL patch-target discovery live in
+    /// Shared/TRGameBindings.cs (cataloged in game-bindings.json).
     /// </summary>
     public static class Patches
     {
@@ -254,7 +59,7 @@ namespace TRStats
         internal static CommonReferences GetCommonReferences()
         {
             if (_cachedCommonRefs != null) return _cachedCommonRefs;
-            _cachedCommonRefs = FastReflection.GetStaticFieldSingleton<CommonReferences>();
+            _cachedCommonRefs = GameBindings.GetCommonReferences();
             return _cachedCommonRefs;
         }
 
@@ -263,18 +68,19 @@ namespace TRStats
             try
             {
                 int well = 0;
-                foreach (MethodBase m in PatchTargetFinder.FindWellWaterMethods()) well++;
+                foreach (MethodBase m in GameBindings.FindWellWaterMethods()) well++;
                 int crafter = 0;
-                foreach (MethodBase m in PatchTargetFinder.FindCrafterReturnBucketMethods()) crafter++;
+                foreach (MethodBase m in GameBindings.FindCrafterReturnBucketMethods()) crafter++;
                 int crafterFuel = 0;
-                foreach (MethodBase m in PatchTargetFinder.FindFuelWriters(typeof(Crafter))) crafterFuel++;
+                foreach (MethodBase m in GameBindings.FindFuelWriters(typeof(Crafter))) crafterFuel++;
                 int bookFuel = 0;
-                foreach (MethodBase m in PatchTargetFinder.FindFuelWriters(typeof(MagicBookStand))) bookFuel++;
+                foreach (MethodBase m in GameBindings.FindFuelWriters(typeof(MagicBookStand))) bookFuel++;
                 ModLog.WriteLine(Plugin.LogPath,
                     "[Diag] Patch targets: well=" + well
                     + " crafterBucket=" + crafter
                     + " crafterFuel=" + crafterFuel
-                    + " bookStandFuel=" + bookFuel);
+                    + " bookStandFuel=" + bookFuel
+                    + " | Bindings: " + GameBindings.FormatResolvedSummary());
             }
             catch (Exception ex)
             {
@@ -366,20 +172,17 @@ namespace TRStats
         [HarmonyPatch(typeof(CustomerStateEatingAtTable))]
         public static class CustomerEatingPatches
         {
-            private static readonly FieldInfo StateCustomerField =
-                FastReflection.FindInstanceFieldOfType(typeof(CustomerStateBase), typeof(Customer));
-
             [HarmonyPatch("EnterState")]
             [HarmonyPostfix]
             public static void EnterState_Postfix(CustomerStateEatingAtTable __instance)
             {
                 float mult = CustomerSpeedValue;
                 if (mult >= 0.99f && mult <= 1.01f) return;
-                if (__instance == null || StateCustomerField == null) return;
+                if (__instance == null) return;
 
                 try
                 {
-                    Customer customer = StateCustomerField.GetValue(__instance) as Customer;
+                    Customer customer = GameBindings.GetStateCustomer(__instance);
                     if (customer == null) return;
                     float remaining = customer.currentFinishEatTime - Time.time;
                     if (remaining > 0f)
@@ -419,11 +222,6 @@ namespace TRStats
 
         internal static class FuelHosts
         {
-            internal static readonly FieldInfo CrafterFuel =
-                typeof(Crafter).GetField("fuel", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-            internal static readonly FieldInfo BookStandFuel =
-                typeof(MagicBookStand).GetField("fuel", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-
             internal static void BlockSpend(FieldInfo fuelField, object host, ref int newFuel)
             {
                 if (fuelField == null || host == null) return;
@@ -442,7 +240,7 @@ namespace TRStats
             [HarmonyTargetMethods]
             public static IEnumerable<MethodBase> TargetMethods()
             {
-                return PatchTargetFinder.FindFuelWriters(typeof(Crafter));
+                return GameBindings.FindFuelWriters(typeof(Crafter));
             }
 
             [HarmonyPrefix]
@@ -451,7 +249,7 @@ namespace TRStats
                 if (__instance == null) return;
                 bool active = __instance.arcaneCrafter ? InfiniteMagicFuelActive : InfiniteCoalActive;
                 if (!active) return;
-                FuelHosts.BlockSpend(FuelHosts.CrafterFuel, __instance, ref __0);
+                FuelHosts.BlockSpend(GameBindings.CrafterFuelField, __instance, ref __0);
             }
         }
 
@@ -461,14 +259,14 @@ namespace TRStats
             [HarmonyTargetMethods]
             public static IEnumerable<MethodBase> TargetMethods()
             {
-                return PatchTargetFinder.FindFuelWriters(typeof(MagicBookStand));
+                return GameBindings.FindFuelWriters(typeof(MagicBookStand));
             }
 
             [HarmonyPrefix]
             public static void FuelWrite_Prefix(MagicBookStand __instance, ref int __0)
             {
                 if (!InfiniteMagicFuelActive) return;
-                FuelHosts.BlockSpend(FuelHosts.BookStandFuel, __instance, ref __0);
+                FuelHosts.BlockSpend(GameBindings.MagicBookStandFuelField, __instance, ref __0);
             }
         }
 
@@ -478,7 +276,7 @@ namespace TRStats
             [HarmonyTargetMethods]
             public static IEnumerable<MethodBase> TargetMethods()
             {
-                return PatchTargetFinder.FindWellWaterMethods();
+                return GameBindings.FindWellWaterMethods();
             }
 
             [HarmonyPrefix]
@@ -499,7 +297,7 @@ namespace TRStats
             [HarmonyTargetMethods]
             public static IEnumerable<MethodBase> TargetMethods()
             {
-                return PatchTargetFinder.FindCrafterReturnBucketMethods();
+                return GameBindings.FindCrafterReturnBucketMethods();
             }
 
             [HarmonyPrefix]
@@ -542,13 +340,6 @@ namespace TRStats
         [HarmonyPatch(typeof(MinePiecePool), "Awake")]
         public static class MinePiecePoolPatches
         {
-            private static readonly FieldInfo PoolDictionaryField =
-                FastReflection.FindInstanceFieldOfType(typeof(MinePiecePool), typeof(Dictionary<int, Queue<MinePiece>>));
-            private static readonly FieldInfo PrewarmStartedField =
-                FastReflection.FindInstanceFieldOfType(typeof(MinePiecePool), typeof(bool));
-            private static readonly FieldInfo MinePieceIdField =
-                typeof(MinePiece).GetField("_minePieceID", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic);
-
             [HarmonyPrefix]
             public static bool Awake_Prefix(MinePiecePool __instance)
             {
@@ -558,7 +349,10 @@ namespace TRStats
                 try
                 {
                     MinePiecePool._instance = __instance;
-                    if (PrewarmStartedField != null) PrewarmStartedField.SetValue(__instance, true);
+                    if (GameBindings.MinePoolPrewarmFlagField != null)
+                    {
+                        GameBindings.MinePoolPrewarmFlagField.SetValue(__instance, true);
+                    }
                     SeedPoolDictionary(__instance);
                     ModLog.WriteLine(Plugin.LogPath, "[Compat] Skipped MinePiecePool prewarm during save load.");
                     return false;
@@ -572,33 +366,23 @@ namespace TRStats
 
             private static void SeedPoolDictionary(MinePiecePool pool)
             {
-                if (PoolDictionaryField == null || pool.poolPieces == null) return;
+                if (GameBindings.MinePoolDictionaryField == null || pool.poolPieces == null) return;
 
-                Dictionary<int, Queue<MinePiece>> dictionary = PoolDictionaryField.GetValue(pool) as Dictionary<int, Queue<MinePiece>>;
+                Dictionary<int, Queue<MinePiece>> dictionary =
+                    GameBindings.MinePoolDictionaryField.GetValue(pool) as Dictionary<int, Queue<MinePiece>>;
                 if (dictionary == null)
                 {
                     dictionary = new Dictionary<int, Queue<MinePiece>>();
-                    PoolDictionaryField.SetValue(pool, dictionary);
+                    GameBindings.MinePoolDictionaryField.SetValue(pool, dictionary);
                 }
 
                 for (int i = 0; i < pool.poolPieces.Length; i++)
                 {
                     MinePiece piece = pool.poolPieces[i];
                     if (piece == null) continue;
-                    int key = GetMinePieceId(piece);
+                    int key = GameBindings.GetMinePieceId(piece);
                     if (!dictionary.ContainsKey(key)) dictionary[key] = new Queue<MinePiece>();
                 }
-            }
-
-            private static int GetMinePieceId(MinePiece piece)
-            {
-                if (piece == null) return -1;
-                if (MinePieceIdField != null)
-                {
-                    object val = MinePieceIdField.GetValue(piece);
-                    if (val is int) return (int)val;
-                }
-                return 0;
             }
         }
     }

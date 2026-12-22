@@ -301,7 +301,31 @@ namespace TRTrackerInstaller
 
         private static string DetectGameVersion(string gameRoot)
         {
-            // 1. Check Player.log for exact runtime game version ("Current game version: v0.7.7.6.1")
+            // 1. Scan level1 asset first (always reflects freshly downloaded Steam builds even before launch).
+            // Skip the default fallback literal 0.4.4.4 in VersionNumberManager.
+            try
+            {
+                string level1 = Path.Combine(gameRoot, @"TravellersRest_Data\level1");
+                if (File.Exists(level1))
+                {
+                    byte[] raw = File.ReadAllBytes(level1);
+                    string ascii = Encoding.ASCII.GetString(raw);
+                    MatchCollection matches = VersionRegex.Matches(ascii);
+                    string lastNonDefault = null;
+                    for (int i = 0; i < matches.Count; i++)
+                    {
+                        string v = matches[i].Groups[1].Value;
+                        if (!string.Equals(v, "0.4.4.4", StringComparison.Ordinal))
+                        {
+                            lastNonDefault = v;
+                        }
+                    }
+                    if (!string.IsNullOrEmpty(lastNonDefault)) return "v" + lastNonDefault;
+                }
+            }
+            catch { }
+
+            // 2. Fallback: check Player.log for runtime version ("Current game version: v0.7.7.7.0")
             try
             {
                 string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
@@ -322,20 +346,6 @@ namespace TRTrackerInstaller
                             }
                         }
                     }
-                }
-            }
-            catch { }
-
-            // 2. Fallback: scan level1 asset for serialized VersionNumberManager string
-            try
-            {
-                string level1 = Path.Combine(gameRoot, @"TravellersRest_Data\level1");
-                if (File.Exists(level1))
-                {
-                    byte[] raw = File.ReadAllBytes(level1);
-                    string ascii = Encoding.ASCII.GetString(raw);
-                    Match m = VersionRegex.Match(ascii);
-                    if (m.Success) return "v" + m.Groups[1].Value;
                 }
             }
             catch { }
