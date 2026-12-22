@@ -8,7 +8,8 @@ A set of BepInEx plugins for Traveler's Rest: live tavern stats, barrel and bar 
 
 ## Supported game version: 0.7.7.7.0
 
-> **Two Ways to Install (Separate Releases):**
+> **Ways to Install:**
+> - **Nexus Mods / Vortex (Mod Manager Download)** → Download from [**Nexus Mods**](https://www.nexusmods.com/travellersrest/mods/173) (`BepInEx/plugins/` Vortex-ready archive, automatically updated on every mod release).
 > - **8-Bit Chiptune Installer (Optional, One-Click `.exe`)** → Download from the separate [**Installer Release (`installer-v1.0.1`)**](https://github.com/lolaiur/TRTracker/releases/tag/installer-v1.0.1). Automatically locates Traveler's Rest, installs BepInEx x64 if needed, verifies mod versions, checks GitHub for newer mod releases, and backs up existing mods before updating.
 > - **Manual Mod Files (`.zip` DLLs Only)** → Download from the [**Latest Mod File Release**](https://github.com/lolaiur/TRTracker/releases/latest) (`TRTracker-vX.X.X.zip`) if you prefer copying the DLLs into `BepInEx/plugins/` yourself.
 >
@@ -142,7 +143,7 @@ GitHub Actions handle validation, security scanning, and releases:
 
 - **CodeQL Security Scan** runs on every push/PR and weekly.
 - **Validate Code** runs on every push/PR to confirm plugin source files, DLLs, versions, and the 8-bit installer all compile and verify cleanly.
-- **Create Mod Release** (`release.yml`) is a manual workflow for tagged mod DLL `.zip` releases (`vX.Y.Z`, marked Latest).
+- **Create Mod Release** (`release.yml`) publishes tagged mod DLL `.zip` releases (`vX.Y.Z`, marked Latest) and automatically uploads a Vortex-ready `BepInEx/plugins/` ZIP + changelog to [Nexus Mods](https://www.nexusmods.com/travellersrest/mods/173) via `Nexus-Mods/upload-action` when `NEXUSMODS_FILE_ID` and `NEXUSMODS_API_KEY` are configured.
 - **Create Installer Release** (`release-installer.yml`) builds and publishes the separate 8-bit `.exe` installer release (`installer-vX.Y.Z`, `make_latest: false`) via tag push or manual workflow dispatch, with an optional Authenticode signing hook (`SIGN_CERT_BASE64` / `SIGN_CERT_PASSWORD`).
 
 Security scan results are in the [Security tab](https://github.com/lolaiur/TRTracker/security/code-scanning).

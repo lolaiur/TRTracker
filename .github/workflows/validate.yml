@@ -40,6 +40,8 @@ jobs:
         test -f Installer/ReleaseManager.cs || { echo "Installer/ReleaseManager.cs missing!"; exit 1; }
         test -f Installer/InstallerVersion.cs || { echo "Installer/InstallerVersion.cs missing!"; exit 1; }
         test -f scripts/build-installer.ps1 || { echo "scripts/build-installer.ps1 missing!"; exit 1; }
+        test -f scripts/build-nexus-package.ps1 || { echo "scripts/build-nexus-package.ps1 missing!"; exit 1; }
+        test -f docs/nexus-description.bbcode || { echo "docs/nexus-description.bbcode missing!"; exit 1; }
         test -f .github/workflows/release-installer.yml || { echo "release-installer.yml missing!"; exit 1; }
         echo "✓ All source files present"
 
@@ -74,6 +76,42 @@ jobs:
 
         echo "DLL sizes:"
         ls -lh build/*.dll
+
+    - name: Validate Nexus Mods packaging and credentials (read-only)
+      if: ${{ github.event_name == 'push' && vars.NEXUSMODS_FILE_ID != '' }}
+      env:
+        NEXUS_API_KEY: ${{ secrets.NEXUSMODS_API_KEY }}
+        NEXUS_FILE_ID: ${{ vars.NEXUSMODS_FILE_ID }}
+        NEXUS_MOD_ID: ${{ vars.NEXUSMODS_MOD_ID }}
+      run: |
+        # 1. Verify Vortex-ready ZIP builds cleanly
+        mkdir -p nexus_test/BepInEx/plugins
+        cp build/*.dll nexus_test/BepInEx/plugins/
+        (cd nexus_test && zip -q -r ../nexus_test.zip BepInEx)
+        unzip -l nexus_test.zip | grep -q "BepInEx/plugins/TRTracker.dll" || { echo "Missing BepInEx/plugins layout!"; exit 1; }
+        echo "✓ Vortex-ready Nexus ZIP layout verified"
+
+        # 2. Verify repository variables & secret formatting (never prints key)
+        if [[ ! "$NEXUS_FILE_ID" =~ ^[0-9]+$ ]]; then
+          echo "NEXUSMODS_FILE_ID is not numeric!"; exit 1
+        fi
+        echo "✓ NEXUSMODS_FILE_ID configured ($NEXUS_FILE_ID)"
+
+        if [[ -z "$NEXUS_MOD_ID" || ! "$NEXUS_MOD_ID" =~ ^[0-9]+$ ]]; then
+          echo "NEXUSMODS_MOD_ID is missing or not numeric!"; exit 1
+        fi
+        echo "✓ NEXUSMODS_MOD_ID configured ($NEXUS_MOD_ID)"
+
+        if [ -z "$NEXUS_API_KEY" ]; then
+          echo "NEXUSMODS_API_KEY secret is empty or misnamed!"; exit 1
+        fi
+
+        # 3. Read-only Nexus API key validation (no uploads or mutations)
+        HTTP_CODE=$(curl -sS -o /dev/null -w "%{http_code}" -H "apikey: ${NEXUS_API_KEY}" -H "User-Agent: TRTracker-CI/1.0" "https://api.nexusmods.com/v1/users/validate.json")
+        if [ "$HTTP_CODE" != "200" ]; then
+          echo "Nexus Mods API key validation failed with HTTP $HTTP_CODE"; exit 1
+        fi
+        echo "✓ Nexus Mods API key validated (HTTP 200)"
 
   validate-installer:
     runs-on: windows-latest
