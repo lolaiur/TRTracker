@@ -75,8 +75,13 @@ namespace TRTrackerInstaller
         private DateTime _folderLastClickTime = DateTime.MinValue;
         private int _folderLastClickIdx = -1;
 
+        // Built-in 8-bit pixel Self-Update Prompt modal (prompts when a newer installer-v* exists)
+        private bool _selfUpdateModalOpen;
+        private bool _selfUpdatePromptDismissed;
+
         // Static UI layout rectangles (virtual coordinates)
         private static readonly Rectangle RectTitleDrag = new Rectangle(2, 2, 314, 17);
+        private static readonly Rectangle RectBtnSelfUpd = new Rectangle(208, 4, 52, 12);
         private static readonly Rectangle RectBtnMute = new Rectangle(318, 4, 18, 12);
         private static readonly Rectangle RectBtnMin = new Rectangle(339, 4, 16, 12);
         private static readonly Rectangle RectBtnClose = new Rectangle(358, 4, 16, 12);
@@ -102,6 +107,12 @@ namespace TRTrackerInstaller
         private static readonly Rectangle RectModalOpen = new Rectangle(42, 216, 62, 18);
         private static readonly Rectangle RectModalSelect = new Rectangle(110, 216, 156, 18);
         private static readonly Rectangle RectModalCancel = new Rectangle(272, 216, 66, 18);
+
+        // Self-update prompt modal rectangles
+        private static readonly Rectangle RectUpdModalBox = new Rectangle(46, 68, 288, 134);
+        private static readonly Rectangle RectUpdModalClose = new Rectangle(316, 72, 14, 11);
+        private static readonly Rectangle RectUpdModalAccept = new Rectangle(58, 172, 168, 18);
+        private static readonly Rectangle RectUpdModalLater = new Rectangle(234, 172, 88, 18);
 
         private const string MarqueeText =
             "  *  TRAVELLERS REST MOD SUITE  *  F1: TRACKER  *  F2: BARRELS  *  F3: BAR  *  F4: STATS  *  F5: AUTOLOADER  *  PRESS M TO MUTE CHIPTUNE  *  AUTO-BACKUP BEFORE EVERY INSTALL  *  GITHUB.COM/LOLAIUR/TRTRACKER  *  ";
@@ -137,7 +148,7 @@ namespace TRTrackerInstaller
             public bool IsGameDir;
         }
 
-        public TavernInstallerForm(bool startMuted, bool offlineMode, string screenshotPath, bool startModal)
+        public TavernInstallerForm(bool startMuted, bool offlineMode, string screenshotPath, bool startModal, bool startSelfUpdateModal)
         {
             _offlineMode = offlineMode;
             _screenshotPath = screenshotPath;
@@ -180,6 +191,18 @@ namespace TRTrackerInstaller
                 if (startModal)
                 {
                     OpenFolderModal();
+                }
+                else if (startSelfUpdateModal)
+                {
+                    _remoteInfo = new RemoteReleaseInfo
+                    {
+                        Checked = true,
+                        OnlineOk = true,
+                        NewerInstallerTag = "installer-v1.1.0",
+                        NewerInstallerVersion = "1.1.0",
+                        NewerInstallerExeUrl = "https://github.com/lolaiur/TRTracker/releases/download/installer-v1.1.0/TRTracker-Installer-v1.1.0.exe"
+                    };
+                    _selfUpdateModalOpen = true;
                 }
             }
 
@@ -402,14 +425,28 @@ namespace TRTrackerInstaller
 
                 if (rel.OnlineOk)
                 {
-                    if (rel.IsNewerThanBundled && !string.IsNullOrEmpty(rel.ZipDownloadUrl))
+                    bool hasNewerInst = !string.IsNullOrEmpty(rel.NewerInstallerExeUrl);
+                    if (hasNewerInst && (!_selfUpdatePromptDismissed || userInitiated))
+                    {
+                        SetProgress(userInitiated ? 1f : _progress, 2, "New installer v" + rel.NewerInstallerVersion + " available! Prompting self-update...");
+                        _synth.PlaySuccessSfx();
+                        try
+                        {
+                            BeginInvoke((MethodInvoker)delegate
+                            {
+                                if (!_folderModalOpen) _selfUpdateModalOpen = true;
+                            });
+                        }
+                        catch { }
+                    }
+                    else if (rel.IsNewerThanBundled && !string.IsNullOrEmpty(rel.ZipDownloadUrl))
                     {
                         SetProgress(userInitiated ? 1f : _progress, 2, "New release " + rel.TagName + " available on GitHub!");
                         if (userInitiated) _synth.PlaySuccessSfx();
                     }
                     else if (userInitiated)
                     {
-                        SetProgress(1f, 2, "Bundled v" + InstallerVersion.Current + " is already the latest release!");
+                        SetProgress(1f, 2, "Bundled v" + InstallerVersion.Current + " & installer v" + InstallerVersion.InstallerAppVersion + " are up to date!");
                         _synth.PlaySuccessSfx();
                     }
                 }
@@ -661,6 +698,55 @@ namespace TRTrackerInstaller
                 SetStatus("Launch error: " + ex.Message, false, true);
                 _synth.PlayErrorSfx();
             }
+        }
+
+        private void StartInstallerSelfUpdate()
+        {
+            RemoteReleaseInfo remote;
+            lock (_stateLock)
+            {
+                if (_busy) return;
+                remote = _remoteInfo;
+                if (remote == null || string.IsNullOrEmpty(remote.NewerInstallerExeUrl))
+                {
+                    SetStatus("No newer installer update found on GitHub.", false, false);
+                    return;
+                }
+                _busy = true;
+            }
+
+            _selfUpdateModalOpen = false;
+            string currentExe = Application.ExecutablePath;
+            bool muted = _synth.IsMuted;
+            int selfPid = Process.GetCurrentProcess().Id;
+
+            SetProgress(0.05f, 1, "Updating installer to v" + remote.NewerInstallerVersion + "...");
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    string stagedExe = ReleaseManager.StageInstallerSelfUpdate(remote, currentExe, delegate(float p, string m)
+                    {
+                        SetProgress(p, 1, m);
+                    });
+
+                    _synth.PlaySuccessSfx();
+                    string targetName = Path.GetFileName(currentExe);
+                    string applyArgs = "--apply-update \"" + targetName + "\" " + selfPid + (muted ? " --mute" : "");
+                    ProcessStartInfo psi = new ProcessStartInfo(stagedExe, applyArgs);
+                    psi.WorkingDirectory = Path.GetDirectoryName(Path.GetFullPath(currentExe));
+                    psi.UseShellExecute = false;
+                    Process.Start(psi);
+
+                    BeginInvoke((MethodInvoker)delegate { Close(); });
+                }
+                catch (Exception ex)
+                {
+                    lock (_stateLock) { _busy = false; }
+                    SetProgress(0f, 3, "Self-update failed: " + ex.Message);
+                    _synth.PlayErrorSfx();
+                }
+            });
         }
 
         // ============================================================
@@ -920,7 +1006,7 @@ namespace TRTrackerInstaller
             DrawRivet(VW - 6, 259);
 
             // 2. Custom 8-bit Title Bar
-            RenderTitleBar();
+            RenderTitleBar(remote, busy);
 
             // 3. Hero Tavern Banner (Foaming Mug + Animated Hearth + Title)
             RenderHeroBanner(remote, activeVer, usingRemote);
@@ -956,10 +1042,14 @@ namespace TRTrackerInstaller
                 }
             }
 
-            // 10. Optional 8-bit Pixel Folder Browser Modal Overlay
+            // 10. Optional 8-bit Pixel Folder Browser or Self-Update Modal Overlay
             if (_folderModalOpen)
             {
                 RenderFolderModal();
+            }
+            else if (_selfUpdateModalOpen)
+            {
+                RenderSelfUpdateModal(remote);
             }
         }
 
@@ -969,7 +1059,7 @@ namespace TRTrackerInstaller
             _fb.SetPixel(x, y, PixelAssets.GoldBright);
         }
 
-        private void RenderTitleBar()
+        private void RenderTitleBar(RemoteReleaseInfo remote, bool busy)
         {
             _fb.FillRect(2, 2, VW - 4, 16, PixelAssets.WoodMid);
             _fb.FillRect(2, 2, VW - 4, 1, PixelAssets.WoodHighlight);
@@ -983,6 +1073,11 @@ namespace TRTrackerInstaller
 
             PixelAssets.DrawText(_fb, "TRTRACKER 8-BIT INSTALLER", 14, 7, PixelAssets.GoldBright, 1, true);
             PixelAssets.DrawText(_fb, "v" + InstallerVersion.InstallerAppVersion, 170, 7, PixelAssets.MutedText, 1, true);
+
+            if (remote != null && !string.IsNullOrEmpty(remote.NewerInstallerExeUrl))
+            {
+                DrawRetroButton(RectBtnSelfUpd, "APP UPD!", "selfupd", !busy, 2);
+            }
 
             // 4-channel live chiptune EQ box (x=264..312, y=4..15)
             _fb.DrawBevelPanel(264, 4, 48, 12, PixelAssets.PanelInset, PixelAssets.WoodDeepest, PixelAssets.WoodDark, PixelAssets.WoodLight);
@@ -1030,8 +1125,9 @@ namespace TRTrackerInstaller
 
         private void DrawSmallTitleButton(Rectangle r, string id, bool danger)
         {
-            bool hov = !_folderModalOpen && _hoveredId == id;
-            bool prs = !_folderModalOpen && _pressedId == id;
+            bool modalOpen = _folderModalOpen || _selfUpdateModalOpen;
+            bool hov = !modalOpen && _hoveredId == id;
+            bool prs = !modalOpen && _pressedId == id;
             int fill = danger
                 ? (hov ? PixelAssets.RedBright : PixelAssets.RedDark)
                 : (hov ? PixelAssets.WoodHighlight : PixelAssets.WoodLight);
@@ -1503,6 +1599,44 @@ namespace TRTrackerInstaller
             DrawRetroButton(RectModalCancel, "CANCEL", "m_cancel", true, 0);
         }
 
+        private void RenderSelfUpdateModal(RemoteReleaseInfo remote)
+        {
+            _fb.FillRectAlpha(0, 0, VW, VH, 8, 5, 3, 195);
+
+            _fb.DrawBevelPanel(RectUpdModalBox.X, RectUpdModalBox.Y, RectUpdModalBox.Width, RectUpdModalBox.Height,
+                PixelAssets.WoodDark, PixelAssets.WoodDeepest, PixelAssets.GoldBright, PixelAssets.WoodDeepest);
+
+            _fb.FillRect(RectUpdModalBox.X + 2, RectUpdModalBox.Y + 2, RectUpdModalBox.Width - 4, 14, PixelAssets.WoodMid);
+            PixelAssets.DrawText(_fb, "INSTALLER SELF-UPDATE READY!", RectUpdModalBox.X + 8, RectUpdModalBox.Y + 5, PixelAssets.GoldBright, 1, true);
+            DrawRetroButton(RectUpdModalClose, "X", "u_close", true, 3);
+
+            string newVer = (remote != null && !string.IsNullOrEmpty(remote.NewerInstallerVersion))
+                ? remote.NewerInstallerVersion
+                : "NEW";
+
+            _fb.DrawBevelPanel(RectUpdModalBox.X + 10, RectUpdModalBox.Y + 22, RectUpdModalBox.Width - 20, 74,
+                PixelAssets.PanelInset, PixelAssets.WoodDeepest, PixelAssets.WoodDark, PixelAssets.WoodMid);
+
+            string line1 = "CURRENT APP: v" + InstallerVersion.InstallerAppVersion + "  \u2192  NEW: v" + newVer;
+            int w1 = PixelAssets.MeasureText(line1, 1);
+            PixelAssets.DrawText(_fb, line1, 190 - w1 / 2, RectUpdModalBox.Y + 32, PixelAssets.GreenBright, 1, true);
+
+            string line2 = "UPDATE THIS INSTALLER IN-PLACE";
+            int w2 = PixelAssets.MeasureText(line2, 1);
+            PixelAssets.DrawText(_fb, line2, 190 - w2 / 2, RectUpdModalBox.Y + 48, PixelAssets.CreamText, 1, false);
+
+            string line3 = "AND RESTART AUTOMATICALLY?";
+            int w3 = PixelAssets.MeasureText(line3, 1);
+            PixelAssets.DrawText(_fb, line3, 190 - w3 / 2, RectUpdModalBox.Y + 59, PixelAssets.CreamText, 1, false);
+
+            string line4 = "(VERIFIES SHA-256 * NO BROWSER DOWNLOAD)";
+            int w4 = PixelAssets.MeasureText(line4, 1);
+            PixelAssets.DrawText(_fb, line4, 190 - w4 / 2, RectUpdModalBox.Y + 76, PixelAssets.GoldPale, 1, false);
+
+            DrawRetroButton(RectUpdModalAccept, "UPDATE & RESTART", "u_accept", true, 2);
+            DrawRetroButton(RectUpdModalLater, "LATER", "u_later", true, 0);
+        }
+
         private Rectangle GetDriveButtonRect(int index)
         {
             return new Rectangle(42 + index * 32, 64, 29, 12);
@@ -1514,7 +1648,9 @@ namespace TRTrackerInstaller
         /// </summary>
         private void DrawRetroButton(Rectangle r, string label, string id, bool enabled, int style)
         {
-            bool activeModal = _folderModalOpen ? id.StartsWith("m_") : !id.StartsWith("m_");
+            bool activeModal = _folderModalOpen
+                ? id.StartsWith("m_")
+                : (_selfUpdateModalOpen ? id.StartsWith("u_") : (!id.StartsWith("m_") && !id.StartsWith("u_")));
             bool hov = activeModal && enabled && _hoveredId == id;
             bool prs = activeModal && enabled && _pressedId == id;
 
@@ -1635,6 +1771,21 @@ namespace TRTrackerInstaller
                 return string.Empty;
             }
 
+            if (_selfUpdateModalOpen)
+            {
+                if (RectUpdModalClose.Contains(vx, vy)) return "u_close";
+                if (RectUpdModalAccept.Contains(vx, vy)) return "u_accept";
+                if (RectUpdModalLater.Contains(vx, vy)) return "u_later";
+                return string.Empty;
+            }
+
+            RemoteReleaseInfo remHit;
+            lock (_stateLock) { remHit = _remoteInfo; }
+            if (remHit != null && !string.IsNullOrEmpty(remHit.NewerInstallerExeUrl) && RectBtnSelfUpd.Contains(vx, vy))
+            {
+                return "selfupd";
+            }
+
             if (RectBtnMute.Contains(vx, vy)) return "mute";
             if (RectBtnMin.Contains(vx, vy)) return "min";
             if (RectBtnClose.Contains(vx, vy)) return "close";
@@ -1707,7 +1858,7 @@ namespace TRTrackerInstaller
             _mouseDown = true;
 
             string hit = HitTest(_mx, _my);
-            if (string.IsNullOrEmpty(hit) && !_folderModalOpen && RectTitleDrag.Contains(_mx, _my))
+            if (string.IsNullOrEmpty(hit) && !_folderModalOpen && !_selfUpdateModalOpen && RectTitleDrag.Contains(_mx, _my))
             {
                 _draggingWindow = true;
                 _dragStartMouse = Cursor.Position;
@@ -1760,12 +1911,18 @@ namespace TRTrackerInstaller
                     _folderModalOpen = false;
                     _synth.PlayClickSfx();
                 }
+                else if (_selfUpdateModalOpen)
+                {
+                    _selfUpdateModalOpen = false;
+                    _selfUpdatePromptDismissed = true;
+                    _synth.PlayClickSfx();
+                }
                 else
                 {
                     Close();
                 }
             }
-            else if (e.KeyCode == Keys.M && !_folderModalOpen)
+            else if (e.KeyCode == Keys.M && !_folderModalOpen && !_selfUpdateModalOpen)
             {
                 ToggleMute();
             }
@@ -1788,6 +1945,28 @@ namespace TRTrackerInstaller
             if (_folderModalOpen)
             {
                 HandleFolderModalClick(id);
+                return;
+            }
+            if (_selfUpdateModalOpen)
+            {
+                if (id == "u_accept")
+                {
+                    _synth.PlayClickSfx();
+                    StartInstallerSelfUpdate();
+                }
+                else if (id == "u_later" || id == "u_close")
+                {
+                    _selfUpdateModalOpen = false;
+                    _selfUpdatePromptDismissed = true;
+                    _synth.PlayClickSfx();
+                    SetStatus("Installer update deferred (click APP UPD! in title bar anytime).", false, false);
+                }
+                return;
+            }
+            if (id == "selfupd")
+            {
+                _synth.PlayClickSfx();
+                _selfUpdateModalOpen = true;
                 return;
             }
 

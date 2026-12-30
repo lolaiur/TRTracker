@@ -13,7 +13,7 @@ using TRShared;
 
 namespace TRTracker
 {
-    [BepInPlugin("com.lolaiur.trtracker", "Tavern Tracker", "2.5.2")]
+    [BepInPlugin("com.lolaiur.trtracker", "Tavern Tracker", "2.5.3")]
     [BepInProcess("TravellersRest.exe")]
     public class TRTrackerPlugin : BaseUnityPlugin
     {
@@ -27,8 +27,8 @@ namespace TRTracker
         {
             Instance = this;
             LogPath = Path.Combine(Path.Combine(Paths.GameRootPath, "ModLogs"), "tracker_debug.txt");
-            ModLog.Init(LogPath, "TRTracker 2.5.2");
-            Logger.LogInfo("TRTracker 2.5.2");
+            ModLog.Init(LogPath, "TRTracker 2.5.3");
+            Logger.LogInfo("TRTracker 2.5.3");
 
             EnsureManagerForScene(SceneManager.GetActiveScene().name);
 
@@ -94,6 +94,10 @@ namespace TRTracker
             try
             {
                 TRTrackerPatch.ClearSceneCache();
+                if (scene.name == "MainMenu" && TimeCtrl != null && TimeCtrl.IsFrozen)
+                {
+                    TimeCtrl.Unfreeze();
+                }
                 if (scene.name == "Gameplay")
                 {
                     EnsureRefreshLoop();
@@ -180,6 +184,10 @@ namespace TRTracker
                     }
                 }
             }
+            if (TimeCtrl != null && TimeCtrl.IsFrozen)
+            {
+                TimeCtrl.MaintainFreeze();
+            }
 
             if (UI_OBJ == null) CreateUI();
         }
@@ -257,7 +265,7 @@ namespace TRTracker
                 hTitle.transform.SetParent(header.transform, false);
                 Text ht = hTitle.AddComponent<Text>();
                 if (uiFont != null) ht.font = uiFont;
-                ht.text = "TR TAVERN TRACKER 2.5.1 (F1)";
+                ht.text = "TR TAVERN TRACKER 2.5.3 (F1)";
                 ht.alignment = TextAnchor.MiddleCenter;
                 ht.color = new Color(1f, 0.8f, 0.4f);
                 ht.fontSize = 14;
@@ -498,15 +506,20 @@ namespace TRTracker
             int hour12 = hour <= 12 ? hour : hour - 12;
             if (hour12 == 0) hour12 = 12;
 
+            bool isFrozen = TrackerManager.TimeCtrl != null && TrackerManager.TimeCtrl.IsFrozen;
+
             _sb.Length = 0;
             _sb.Append("<size=16><b>TIME:   ").Append(hour12).Append(':');
             if (minute < 10) _sb.Append('0');
             _sb.Append(minute).Append(hour < 12 ? " AM" : " PM").Append("</b></size>");
-            if (TrackerManager.TimeCtrl != null && TrackerManager.TimeCtrl.IsFrozen)
+            if (isFrozen)
             {
-                _sb.Append(" <color=#00ffff>[PAUSED]</color>");
+                _sb.Append("  <size=13><b><color=#00ffff>[F9: FROZEN]</color></b></size>\n");
             }
-            _sb.Append('\n');
+            else
+            {
+                _sb.Append("  <size=12><color=#88cc88>[F9: LIVE]</color></size>\n");
+            }
 
             _sb.Append("DATE:   ").Append(seasonName).Append(", ").Append(year)
                .Append(" (").Append(dayShort).Append(", Day ").Append(dayNum).Append(")\n");
@@ -675,22 +688,66 @@ namespace TRTracker
 
         public void ToggleFreeze()
         {
+            if (!IsFrozen)
+            {
+                Freeze();
+            }
+            else
+            {
+                Unfreeze();
+            }
+        }
+
+        public void Freeze()
+        {
             try
             {
                 float cur = WorldTime.multiplier;
-                if (cur > 0.01f)
+                if (cur > 0.01f) _savedMultiplier = cur;
+                IsFrozen = true;
+                ApplyFreezeState();
+                ModLog.WriteLine(TRTrackerPlugin.LogPath, "F9 time freeze: FROZEN");
+            }
+            catch (Exception ex)
+            {
+                ModLog.WriteErrorThrottled(TRTrackerPlugin.LogPath, "freeze", "Freeze err: " + ex.Message, 10f);
+            }
+        }
+
+        public void Unfreeze()
+        {
+            try
+            {
+                IsFrozen = false;
+                WorldTime.BlockTickTime(false);
+                WorldTime.SetTimeMultiplier(_savedMultiplier > 0.01f ? _savedMultiplier : 1f);
+                ModLog.WriteLine(TRTrackerPlugin.LogPath, "F9 time freeze: LIVE");
+            }
+            catch (Exception ex)
+            {
+                ModLog.WriteErrorThrottled(TRTrackerPlugin.LogPath, "unfreeze", "Unfreeze err: " + ex.Message, 10f);
+            }
+        }
+
+        // WorldTime.Update() resets multiplier == 0f back to 1f every frame unless BlockTickTime(true)
+        // is set (and dialogue/minigame transitions can clear BlockTickTime), so keep freeze asserted.
+        public void MaintainFreeze()
+        {
+            if (!IsFrozen) return;
+            try
+            {
+                if (!WorldTime.TickTimeIsBlocked() || WorldTime.multiplier != 0f)
                 {
-                    _savedMultiplier = cur;
-                    WorldTime.SetTimeMultiplier(0f);
-                    IsFrozen = true;
-                }
-                else
-                {
-                    WorldTime.SetTimeMultiplier(_savedMultiplier > 0.01f ? _savedMultiplier : 1f);
-                    IsFrozen = false;
+                    ApplyFreezeState();
                 }
             }
             catch { }
+        }
+
+        private static void ApplyFreezeState()
+        {
+            WorldTime.BlockTickTime(true);
+            WorldTime.SetTimeMultiplier(0f);
         }
     }
 

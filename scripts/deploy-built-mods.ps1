@@ -1,27 +1,12 @@
 $ErrorActionPreference = "Stop"
 
+. (Join-Path $PSScriptRoot "resolve-game-path.ps1")
 $Repo = Split-Path -Parent $PSScriptRoot
-$GamePath = "C:\Games\Steam\steamapps\common\Travellers Rest"
 $DllNames = @("TRTracker.dll", "TRBarrels.dll", "TRBar.dll", "TRStats.dll", "TRAutoloader.dll")
 
-$Assembly = Get-ChildItem -Path $GamePath -Filter "Assembly-CSharp.dll" -Recurse -ErrorAction Stop | Select-Object -First 1
-if (-not $Assembly) {
-    throw "Assembly-CSharp.dll not found under $GamePath"
-}
-
-$ManagedPath = $Assembly.DirectoryName
-$BepInExPath = [System.IO.Path]::GetFullPath((Join-Path $ManagedPath "..\..\BepInEx"))
-if (-not (Test-Path $BepInExPath)) {
-    $BepInExPath = Join-Path $GamePath "BepInEx"
-}
-if (-not (Test-Path $BepInExPath)) {
-    $BepInExPath = Join-Path $GamePath "Windows\BepInEx"
-}
-if (-not (Test-Path $BepInExPath)) {
-    throw "BepInEx not found under $GamePath"
-}
-
-$PluginsPath = Join-Path $BepInExPath "plugins"
+$GamePaths = Resolve-TRGamePaths
+$BepInExPath = $GamePaths.BepInExPath
+$PluginsPath = $GamePaths.PluginsPath
 if (-not (Test-Path $PluginsPath)) {
     New-Item -ItemType Directory -Force -Path $PluginsPath | Out-Null
 }

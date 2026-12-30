@@ -330,8 +330,8 @@ namespace TRShared
             FastReflection.FindInstancePropertyOfType(typeof(ItemContainer), typeof(Placeable));
         private static readonly FieldInfo ContainerUIPlaceableField =
             FastReflection.FindInstanceFieldOfType(typeof(ContainerUI), typeof(Placeable));
-        private static readonly PropertyInfo ContainerUICurrentContainerProp =
-            FastReflection.FindInstancePropertyOfType(typeof(ContainerUI), typeof(Container));
+        private static readonly PropertyInfo[] ContainerUICurrentContainerProps =
+            FindAllInstancePropertiesOfType(typeof(ContainerUI), typeof(Container));
         private static readonly MethodInfo PlaceableUniqueIdGetter =
             typeof(Placeable).GetMethod("get_uniqueId", AnyInstance);
 
@@ -492,9 +492,39 @@ namespace TRShared
 
         public static Container GetCurrentContainer(ContainerUI ui)
         {
-            if (ui == null || ContainerUICurrentContainerProp == null) return null;
-            try { return ContainerUICurrentContainerProp.GetValue(ui, null) as Container; }
-            catch { return null; }
+            if (ui == null || ContainerUICurrentContainerProps == null) return null;
+            for (int i = 0; i < ContainerUICurrentContainerProps.Length; i++)
+            {
+                PropertyInfo prop = ContainerUICurrentContainerProps[i];
+                if (prop == null) continue;
+                try
+                {
+                    Container c = prop.GetValue(ui, null) as Container;
+                    if (c != null) return c;
+                }
+                catch { }
+            }
+            return null;
+        }
+
+        private static PropertyInfo[] FindAllInstancePropertiesOfType(Type ownerType, Type valueType)
+        {
+            List<PropertyInfo> found = new List<PropertyInfo>(2);
+            while (ownerType != null && ownerType != typeof(object))
+            {
+                PropertyInfo[] props = ownerType.GetProperties(DeclaredInstance);
+                for (int i = 0; i < props.Length; i++)
+                {
+                    if (props[i].PropertyType == valueType &&
+                        props[i].GetIndexParameters().Length == 0 &&
+                        props[i].GetGetMethod(true) != null)
+                    {
+                        found.Add(props[i]);
+                    }
+                }
+                ownerType = ownerType.BaseType;
+            }
+            return found.ToArray();
         }
 
         public static Placeable GetContainerUIPlaceable(ContainerUI ui)

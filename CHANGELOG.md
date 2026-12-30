@@ -1,5 +1,25 @@
 # Changelog
 
+## Installer 1.0.2 (`installer-v1.0.2`)
+
+Updated standalone 8-Bit Chiptune Windows Installer bundling **TRTracker Mods v2.5.3** (for Traveler's Rest **v0.7.7.10.0**) and introducing **in-app installer self-updating**.
+
+### Changes
+- **In-App Installer Self-Updater (`Installer/ReleaseManager.cs`, `Installer/TavernInstallerForm.cs`, `Installer/Program.cs`)**: When a newer `installer-v*` release is published on GitHub in the future, the installer now prompts inside its 8-bit pixel UI (`UPDATE & RESTART` / `LATER`, plus an `APP UPD!` title-bar badge), downloads and verifies the new `.exe` against its SHA-256 release checksum, replaces itself in-place, and relaunches automatically — eliminating manual browser re-downloads for future installer code updates.
+- **Bundled Mod Suite v2.5.3**: Embeds all 5 updated v2.5.3 plugin DLLs for Traveler's Rest `v0.7.7.10.0` so offline installs work out of the box (while future `v*` mod-only updates continue to download live without requiring an installer update).
+
+## 2.5.3
+
+Supports game version 0.7.7.10.0.
+
+### Game 0.7.7.10.0 Compatibility, Fixes & Tooling Improvements
+- **Game 0.7.7.10.0 Support**: Verified and rebuilt all 5 plugins (`TRTracker`, `TRBarrels`, `TRBar`, `TRStats`, `TRAutoloader`) against Traveler's Rest `v0.7.7.10.0`, refreshing all 25 auto-healed BeeByte symbol renames in `game-bindings.json`.
+- **TRTracker — F9 Time Freeze Fix & Live Status Badge (`Plugins/TRTrackerPlugin/TRTrackerPlugin.cs`)**: Fixed `F9` time freeze being immediately undone on the next frame by `WorldTime.Update()` resetting `multiplier == 0f` back to `1f` when `WorldTime.BlockTickTime(true)` was not asserted. Added an always-visible `[F9: LIVE]` / `[F9: FROZEN]` indicator directly next to `TIME:` on the `F1` panel.
+- **TRStats — Legacy F7 -> F4 Hotkey Migration (`Plugins/TRStatsPlugin/TRStatsPlugin.cs`)**: Added an automatic one-time migration updating legacy `ToggleKey = F7` entries in existing `com.trstats.mod.cfg` files to `F4` (and displaying the active `ToggleKey` in the panel header) so `F4` works out of the box for upgrading users.
+- **TRAutoloader (`Shared/TRGameBindings.cs`)**: Hardened `ContainerUI` open-container resolution to inspect all `Container`-typed properties on `ContainerUI` (`PDFBNNHAFNP` and `JLKHJDGLMGD`), ensuring open-container loader assignment stays resilient when multiple `Container` properties exist.
+- **Panel Header Version Sync**: Fixed `TRTracker` (F1), `TRBarrels` (F2), and `TRBar` (F3) window title bars displaying `2.5.1` instead of the active mod version, and added automated synchronization and regression checks in `scripts/sync-game-update.ps1` and `tests.ps1`.
+- **Portable Local Build & Audit Scripts (`scripts/resolve-game-path.ps1`)**: Replaced hardcoded `C:\Games\Steam\...` paths across `build_all_mods.ps1`, `tests.ps1`, `scripts/audit-obfuscation.ps1`, `scripts/sync-game-update.ps1`, and `scripts/deploy-built-mods.ps1` with automatic Steam registry, `libraryfolders.vdf`, and multi-drive detection.
+
 ## Installer 1.0.1 (`installer-v1.0.1`)
 
 Updated standalone 8-Bit Chiptune Windows Installer bundling **TRTracker Mods v2.5.2** (for Traveler's Rest **v0.7.7.7.0**).

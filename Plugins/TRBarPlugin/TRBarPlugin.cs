@@ -13,7 +13,7 @@ using TRShared;
 
 namespace TRBarPlugin
 {
-    [BepInPlugin("com.lolaiur.trbar", "TRBar", "2.5.2")]
+    [BepInPlugin("com.lolaiur.trbar", "TRBar", "2.5.3")]
     [BepInProcess("TravellersRest.exe")]
     public class TRBarPlugin : BaseUnityPlugin
     {
@@ -23,8 +23,8 @@ namespace TRBarPlugin
         void Awake()
         {
             LogPath = Path.Combine(Path.Combine(Paths.GameRootPath, "ModLogs"), "bar_debug.txt");
-            ModLog.Init(LogPath, "TRBar 2.5.2");
-            Logger.LogInfo("TRBar 2.5.2");
+            ModLog.Init(LogPath, "TRBar 2.5.3");
+            Logger.LogInfo("TRBar 2.5.3");
 
             EnsureManager();
 
@@ -275,7 +275,7 @@ namespace TRBarPlugin
                 hTitle.transform.SetParent(header.transform, false);
                 Text ht = hTitle.AddComponent<Text>();
                 if (uiFont != null) ht.font = uiFont;
-                ht.text = "TR BAR TRACKER 2.5.1 (F3)";
+                ht.text = "TR BAR TRACKER 2.5.3 (F3)";
                 ht.alignment = TextAnchor.MiddleCenter;
                 ht.color = new Color(1f, 0.8f, 0.4f);
                 ht.fontSize = 14;

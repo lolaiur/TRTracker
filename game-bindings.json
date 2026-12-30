@@ -1,8 +1,8 @@
 {
   "$schema": "TRTracker Game Bindings & Version Manifest",
-  "supportedGameVersion": "0.7.7.7.0",
-  "modSuiteVersion": "2.5.2",
-  "installerVersion": "1.0.1",
+  "supportedGameVersion": "0.7.7.10.0",
+  "modSuiteVersion": "2.5.3",
+  "installerVersion": "1.0.2",
   "bepInExVersion": "5.4.23.4",
   "bindings": [
     {
@@ -16,7 +16,7 @@
       "strategy": "static_field_of_type",
       "valueType": "TavernManager",
       "durable": true,
-      "lastObservedSymbol": "BNCMHBHCKOF",
+      "lastObservedSymbol": "COMMNOGCADG",
       "notes": "O(1) static singleton backing field for TavernManager"
     },
     {
@@ -28,7 +28,7 @@
       "strategy": "static_field_of_type",
       "valueType": "TavernServiceManager",
       "durable": true,
-      "lastObservedSymbol": "BNCMHBHCKOF",
+      "lastObservedSymbol": "COMMNOGCADG",
       "notes": "O(1) static singleton backing field for TavernServiceManager"
     },
     {
@@ -41,7 +41,7 @@
       "strategy": "static_field_of_type",
       "valueType": "TavernZonesManager",
       "durable": true,
-      "lastObservedSymbol": "BNCMHBHCKOF",
+      "lastObservedSymbol": "COMMNOGCADG",
       "notes": "O(1) static singleton backing field for TavernZonesManager"
     },
     {
@@ -54,7 +54,7 @@
       "strategy": "static_field_of_type",
       "valueType": "DrinkDispensersManager",
       "durable": true,
-      "lastObservedSymbol": "BNCMHBHCKOF",
+      "lastObservedSymbol": "COMMNOGCADG",
       "notes": "O(1) static singleton backing field for DrinkDispensersManager"
     },
     {
@@ -67,7 +67,7 @@
       "strategy": "static_field_of_type",
       "valueType": "HalloweenEvent",
       "durable": true,
-      "lastObservedSymbol": "BNCMHBHCKOF",
+      "lastObservedSymbol": "COMMNOGCADG",
       "notes": "O(1) static field check for active Halloween event"
     },
     {
@@ -80,7 +80,7 @@
       "strategy": "static_field_of_type",
       "valueType": "Trends",
       "durable": true,
-      "lastObservedSymbol": "BNCMHBHCKOF",
+      "lastObservedSymbol": "COMMNOGCADG",
       "notes": "O(1) static singleton backing field for Trends"
     },
     {
@@ -92,7 +92,7 @@
       "strategy": "static_field_of_type",
       "valueType": "CommonReferences",
       "durable": true,
-      "lastObservedSymbol": "BNCMHBHCKOF",
+      "lastObservedSymbol": "COMMNOGCADG",
       "notes": "O(1) static singleton backing field for CommonReferences"
     },
     {
@@ -104,7 +104,7 @@
       "strategy": "static_field_of_type",
       "valueType": "Barworker",
       "durable": true,
-      "lastObservedSymbol": "EAAPKNIHDPO",
+      "lastObservedSymbol": "ANFJOADGPDH",
       "notes": "O(1) static singleton backing field for Barworker"
     },
     {
@@ -116,7 +116,7 @@
       "strategy": "static_member_of_type",
       "valueType": "GameDate",
       "durable": true,
-      "lastObservedSymbol": "BCEKIGECANN",
+      "lastObservedSymbol": "GLCPCFNJNFO",
       "notes": "Current in-game date/time property or field on WorldTime"
     },
     {
@@ -128,7 +128,7 @@
       "strategy": "static_member_of_type",
       "valueType": "UInt64",
       "durable": true,
-      "lastObservedSymbol": "CEJJBKIGBAN",
+      "lastObservedSymbol": "NPHJAMAPCJP",
       "notes": "Absolute world minute counter on WorldTime for aging progress"
     },
     {
@@ -146,11 +146,19 @@
         {
           "kind": "Method",
           "name": "SetTimeMultiplier"
+        },
+        {
+          "kind": "Method",
+          "name": "BlockTickTime"
+        },
+        {
+          "kind": "Method",
+          "name": "TickTimeIsBlocked"
         }
       ],
       "durable": false,
-      "lastObservedSymbol": "multiplier, SetTimeMultiplier",
-      "notes": "Time freeze toggle (F9) multiplier controls"
+      "lastObservedSymbol": "multiplier, SetTimeMultiplier, BlockTickTime, TickTimeIsBlocked",
+      "notes": "Time freeze toggle (F9) multiplier and tick-block controls"
     },
     {
       "id": "tavern.money_and_reputation",
@@ -239,7 +247,7 @@
       "strategy": "instance_property_of_type",
       "valueType": "HeatLevel",
       "durable": true,
-      "lastObservedSymbol": "ENEJADCFLAP",
+      "lastObservedSymbol": "CLBGNIMMMCK",
       "notes": "Obfuscation-resilient TavernManager HeatLevel property"
     },
     {
@@ -251,7 +259,7 @@
       "strategy": "instance_property_of_type",
       "valueType": "DirtLevel",
       "durable": true,
-      "lastObservedSymbol": "JODJCBPGBII",
+      "lastObservedSymbol": "OKONCOALMFP",
       "notes": "Obfuscation-resilient TavernManager DirtLevel property"
     },
     {
@@ -262,7 +270,7 @@
       "type": "FoodInstance",
       "strategy": "il_property_clamp4",
       "durable": true,
-      "lastObservedSymbol": "JMEEAMBOEAK",
+      "lastObservedSymbol": "JLHMJBLAEBG",
       "notes": "Structurally resolved FoodInstance aging stage (0..4) via IL setter clamp detection"
     },
     {
@@ -274,7 +282,7 @@
       "strategy": "instance_field_of_type",
       "valueType": "Price",
       "durable": true,
-      "lastObservedSymbol": "DKPMJFCPMKC",
+      "lastObservedSymbol": "IJEKAJFFGJG",
       "notes": "Structurally resolved FoodInstance cached Price field by exact FieldType"
     },
     {
@@ -290,7 +298,7 @@
         "Food"
       ],
       "durable": true,
-      "lastObservedSymbol": "Fuel.OHOCFNCCBMA(), Food.OHOCFNCCBMA()",
+      "lastObservedSymbol": "Fuel.EEMIJKADOKG(), Food.EEMIJKADOKG()",
       "notes": "Virtual () -> ItemInstance factory method overridden by Fuel and Food (skips BeeByte decoys)"
     },
     {
@@ -304,7 +312,7 @@
         "Food"
       ],
       "durable": true,
-      "lastObservedSymbol": "Food.IPPJMDDOEIE(ItemInstance)",
+      "lastObservedSymbol": "Food.CJIGENJJMIK(ItemInstance)",
       "notes": "Virtual (ItemInstance) -> ItemInstance clone method overridden by Food (skips BeeByte decoys)"
     },
     {
@@ -562,7 +570,7 @@
       "strategy": "instance_property_of_type",
       "valueType": "Container",
       "durable": true,
-      "lastObservedSymbol": "CFFCDOODKEE",
+      "lastObservedSymbol": "PDFBNNHAFNP, JLKHJDGLMGD",
       "notes": "Open container detection on ContainerUI"
     },
     {
@@ -574,7 +582,7 @@
       "strategy": "instance_field_of_type",
       "valueType": "Placeable",
       "durable": true,
-      "lastObservedSymbol": "AKAIHMHEEAD",
+      "lastObservedSymbol": "DELEFHDPDGG",
       "notes": "Placeable reference on ContainerUI"
     },
     {
@@ -628,7 +636,7 @@
       "strategy": "instance_field_of_type",
       "valueType": "Customer",
       "durable": true,
-      "lastObservedSymbol": "CHDBEDLAEHD",
+      "lastObservedSymbol": "HADHKIAIEOK",
       "notes": "Customer reference inside CustomerStateEatingAtTable.EnterState"
     },
     {
@@ -682,7 +690,7 @@
       "strategy": "instance_property_of_type",
       "valueType": "Crop",
       "durable": true,
-      "lastObservedSymbol": "PFKODOBJMAP",
+      "lastObservedSymbol": "APDDLNJEKOG",
       "notes": "Obfuscation-resilient Crop property on CropSetter for Insta-Grow"
     },
     {
@@ -710,7 +718,7 @@
       "type": "Crafter",
       "strategy": "il_fuel_writers",
       "durable": true,
-      "lastObservedSymbol": "3 target(s): NEMIDFCLFPN, OEIDENLODDM, SetFuel",
+      "lastObservedSymbol": "1 target(s): SetFuel",
       "notes": "IL-discovered (int, bool) methods writing Crafter.fuel (catches BeeByte copies)"
     },
     {
@@ -732,7 +740,7 @@
       "type": "Well",
       "strategy": "il_well_water",
       "durable": true,
-      "lastObservedSymbol": "20 target(s): CBBLMKEDGHN, DCAJLNBEJLK, DNEJBPDMFFC, DPKALKKGBBF, FALFCJGHLED, JFJOGLDHHFE, JJNBIAKFBAM, JNNKBAEHHIC, LANKHAENPCF, LDLJDBJAINB, LICPCFCACPJ, MCODHBEHAAK, MEBMFBGFOGN, MFIKFMBHGKD, MouseUp, NIDGKILDBAN, OFFEDBBINGD, OFMJANDHDJL, PAHODJAJGKD, PHHEBOGMKGE",
+      "lastObservedSymbol": "11 target(s): AJKCAFPJEGB, ALBBOMLBGPG, BMCNMNAABCE, FDHMHGLNEBK, JJKNFKLCKCE, KMKKBANEBMD, LOFILHJPNIJ, MouseUp, OOBLMGJNENN, PCPBFCELBFH, PNGIAPLKNLE",
       "notes": "IL-discovered Well water methods referencing bucketItem & bucketOfWaterItem"
     },
     {
@@ -743,7 +751,7 @@
       "type": "Crafter",
       "strategy": "il_crafter_bucket",
       "durable": true,
-      "lastObservedSymbol": "1 target(s): AJEFEPIGNKB",
+      "lastObservedSymbol": "1 target(s): MHMOGFGPBGA",
       "notes": "IL-discovered Crafter bucket-return methods referencing PlayerInventory.AddItems"
     },
     {
@@ -780,7 +788,7 @@
       "strategy": "instance_field_of_type",
       "valueType": "Dictionary`2",
       "durable": true,
-      "lastObservedSymbol": "EMCIEGBAAOM",
+      "lastObservedSymbol": "JGNIAFPPNGF",
       "notes": "Obfuscation-resilient pool dictionary field on MinePiecePool"
     },
     {
@@ -792,7 +800,7 @@
       "strategy": "instance_field_of_type",
       "valueType": "Boolean",
       "durable": true,
-      "lastObservedSymbol": "CAADCJHMCHN",
+      "lastObservedSymbol": "ANLALMPHKNF",
       "notes": "Obfuscation-resilient prewarm-started bool flag on MinePiecePool"
     },
     {

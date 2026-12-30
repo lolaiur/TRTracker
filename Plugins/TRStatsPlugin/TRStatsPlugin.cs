@@ -26,6 +26,7 @@ namespace TRStats
         public static ConfigEntry<int> ExtraCustomerCapacity;
         public static ConfigEntry<float> PriceModifier;
         public static ConfigEntry<KeyCode> ToggleUIKey;
+        public static ConfigEntry<bool> MigratedLegacyF7Key;
 
         public static ConfigEntry<bool> InfiniteCoal;
         public static ConfigEntry<bool> InfiniteMagicFuel;
@@ -55,6 +56,19 @@ namespace TRStats
 
             ToggleUIKey = Config.Bind("UI", "ToggleKey", KeyCode.F4,
                 "Key to toggle the stats UI");
+
+            MigratedLegacyF7Key = Config.Bind("UI", "MigratedF4Default", false,
+                "Internal one-time migration flag updating legacy F7 default hotkey to F4");
+
+            if (!MigratedLegacyF7Key.Value)
+            {
+                if (ToggleUIKey.Value == KeyCode.F7)
+                {
+                    ToggleUIKey.Value = KeyCode.F4;
+                    ModLog.WriteLine(LogPath, "Migrated legacy ToggleKey from F7 to F4.");
+                }
+                MigratedLegacyF7Key.Value = true;
+            }
 
             InfiniteCoal = Config.Bind("Cheats", "InfiniteCoal", false,
                 "When enabled, coal and other regular fuel is never consumed (arcane machines follow InfiniteMagicFuel)");
@@ -519,7 +533,7 @@ namespace TRStats
                 hTitle.transform.SetParent(header.transform, false);
                 Text ht = hTitle.AddComponent<Text>();
                 if (uiFont != null) ht.font = uiFont;
-                ht.text = "TR CHEATS " + PluginInfo.PLUGIN_VERSION + " (F4)";
+                ht.text = "TR CHEATS " + PluginInfo.PLUGIN_VERSION + " (" + Plugin.ToggleUIKey.Value + ")";
                 ht.alignment = TextAnchor.MiddleCenter;
                 ht.color = new Color(1f, 0.8f, 0.4f);
                 ht.fontSize = 14;
@@ -1612,6 +1626,6 @@ namespace TRStats
     {
         public const string PLUGIN_GUID = "com.trstats.mod";
         public const string PLUGIN_NAME = "TR Stats";
-        public const string PLUGIN_VERSION = "2.5.2";
+        public const string PLUGIN_VERSION = "2.5.3";
     }
 }

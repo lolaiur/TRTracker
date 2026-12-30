@@ -10,34 +10,50 @@ $LogFile = Join-Path $LogDir "build_all_v2.log"
 Start-Transcript -Path $LogFile -Force
 
 try {
-    # 1. Path Setup
-    $GenericGamePath = "C:\Games\Steam\steamapps\common\Travellers Rest"
-    Write-Host "Searching for Managed folder in: $GenericGamePath" -ForegroundColor Cyan
-
-    $Assembly = Get-ChildItem -Path $GenericGamePath -Filter "Assembly-CSharp.dll" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $Assembly) {
-        throw "Could not find Assembly-CSharp.dll in $GenericGamePath"
-    }
-    $ManagedPath = $Assembly.DirectoryName
+    # 1. Path Setup (auto-detects Steam / Traveler's Rest across drives, or uses $env:TR_GAME_PATH)
+    . (Join-Path $PSScriptRoot "scripts\resolve-game-path.ps1")
+    $GamePaths = Resolve-TRGamePaths
+    $ManagedPath = $GamePaths.ManagedPath
+    $BepInExPath = $GamePaths.BepInExPath
+    $PluginsPath = $GamePaths.PluginsPath
     Write-Host "Found Managed Path: $ManagedPath" -ForegroundColor Green
-
-    $BepInExPath = [System.IO.Path]::GetFullPath((Join-Path $ManagedPath "..\..\BepInEx"))
-    if (-not (Test-Path $BepInExPath)) {
-        $BepInExPath = Join-Path $GenericGamePath "BepInEx"
-    }
-    if (-not (Test-Path $BepInExPath)) {
-        $BepInExPath = Join-Path $GenericGamePath "Windows\BepInEx"
-    }
-
-    $PluginsPath = Join-Path $BepInExPath "plugins"
     Write-Host "BepInEx Path: $BepInExPath" -ForegroundColor Cyan
     Write-Host "Plugins Path: $PluginsPath" -ForegroundColor Cyan
 
-    if (-Not (Test-Path $BepInExPath)) {
-        throw "BepInEx not found! Please check path."
-    }
     if (-Not (Test-Path $PluginsPath)) {
         New-Item -ItemType Directory -Force -Path $PluginsPath | Out-Null
+    }
+
+    # Back up existing deployed TR*.dll before overwriting (deduplicated against latest backup)
+    $ModDllNames = @("TRTracker.dll", "TRBarrels.dll", "TRBar.dll", "TRStats.dll", "TRAutoloader.dll")
+    $ExistingInstalled = @($ModDllNames | Where-Object { Test-Path -LiteralPath (Join-Path $PluginsPath $_) })
+    if ($ExistingInstalled.Count -gt 0) {
+        $BackupsRoot = Join-Path $BepInExPath "TRModBackups"
+        $NeedsBackup = $true
+        if (Test-Path -LiteralPath $BackupsRoot) {
+            $LatestBackup = Get-ChildItem -LiteralPath $BackupsRoot -Directory -ErrorAction SilentlyContinue |
+                Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+            if ($LatestBackup) {
+                $AllSame = $true
+                foreach ($dn in $ExistingInstalled) {
+                    $bFile = Join-Path $LatestBackup.FullName $dn
+                    if (-not (Test-Path -LiteralPath $bFile)) { $AllSame = $false; break }
+                    $h1 = (Get-FileHash -LiteralPath (Join-Path $PluginsPath $dn) -Algorithm SHA256).Hash
+                    $h2 = (Get-FileHash -LiteralPath $bFile -Algorithm SHA256).Hash
+                    if ($h1 -ne $h2) { $AllSame = $false; break }
+                }
+                if ($AllSame) { $NeedsBackup = $false }
+            }
+        }
+        if ($NeedsBackup) {
+            $Stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+            $BackupDir = Join-Path $BackupsRoot "pre-build-$Stamp"
+            New-Item -ItemType Directory -Force -Path $BackupDir | Out-Null
+            foreach ($dn in $ExistingInstalled) {
+                Copy-Item -LiteralPath (Join-Path $PluginsPath $dn) -Destination (Join-Path $BackupDir $dn) -Force
+            }
+            Write-Host "Backed up existing deployed plugins to: $BackupDir" -ForegroundColor Cyan
+        }
     }
 
     # Find CSC

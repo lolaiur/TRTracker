@@ -19,6 +19,9 @@ namespace TRTrackerInstaller
         public string HtmlUrl;
         public bool IsNewerThanBundled;
         public string NewerInstallerTag;
+        public string NewerInstallerVersion;
+        public string NewerInstallerExeUrl;
+        public string NewerInstallerSha256;
         public string ErrorMessage;
     }
 
@@ -115,14 +118,18 @@ namespace TRTrackerInstaller
                     string tag = GetString(rel, "tag_name");
                     if (string.IsNullOrEmpty(tag)) continue;
 
-                    // Track separate installer-vX.Y.Z releases independently
+                    // Track separate installer-vX.Y.Z releases independently for in-app self-update
                     if (tag.StartsWith("installer-", StringComparison.OrdinalIgnoreCase))
                     {
                         string instVer = tag.Substring("installer-".Length).TrimStart('v', 'V');
-                        if (GameScanner.CompareSemVer(instVer, bestInstVer) > 0)
+                        string exeUrl = FindAssetUrlByExtension(rel, ".exe");
+                        if (!string.IsNullOrEmpty(exeUrl) && GameScanner.CompareSemVer(instVer, bestInstVer) > 0)
                         {
                             bestInstVer = instVer;
                             info.NewerInstallerTag = tag;
+                            info.NewerInstallerVersion = instVer;
+                            info.NewerInstallerExeUrl = exeUrl;
+                            info.NewerInstallerSha256 = ParseSha256FromReleaseBody(GetString(rel, "body"), ".exe");
                         }
                         continue;
                     }
@@ -185,6 +192,111 @@ namespace TRTrackerInstaller
             object val;
             if (dict != null && dict.TryGetValue(key, out val) && val is bool) return (bool)val;
             return false;
+        }
+
+        private static string ParseSha256FromReleaseBody(string body, string ext)
+        {
+            if (string.IsNullOrEmpty(body)) return string.Empty;
+            string[] lines = body.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i].Trim();
+                if (line.Length < 68 || !line.EndsWith(ext, StringComparison.OrdinalIgnoreCase)) continue;
+                string candidate = line.Substring(0, 64);
+                bool allHex = true;
+                for (int c = 0; c < 64; c++)
+                {
+                    char ch = candidate[c];
+                    bool hex = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
+                    if (!hex) { allHex = false; break; }
+                }
+                if (allHex && char.IsWhiteSpace(line[64])) return candidate.ToLowerInvariant();
+            }
+            return string.Empty;
+        }
+
+        private static bool IsTrustedGitHubHttpsUrl(string rawUrl, out Uri validUri)
+        {
+            validUri = null;
+            if (string.IsNullOrEmpty(rawUrl)) return false;
+            Uri u;
+            if (!Uri.TryCreate(rawUrl, UriKind.Absolute, out u)) return false;
+            if (!string.Equals(u.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) return false;
+            string host = u.Host ?? string.Empty;
+            if (string.Equals(host, "github.com", StringComparison.OrdinalIgnoreCase)
+                || host.EndsWith(".github.com", StringComparison.OrdinalIgnoreCase)
+                || host.EndsWith(".githubusercontent.com", StringComparison.OrdinalIgnoreCase))
+            {
+                validUri = u;
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Downloads a newer installer-v* .exe from GitHub Releases, verifies its PE header,
+        /// SHA-256 checksum (from release notes), and .NET assembly metadata, and stages it next
+        /// to the running executable as &lt;CurrentExe&gt;.update.exe ready for atomic in-place swap.
+        /// </summary>
+        public static string StageInstallerSelfUpdate(RemoteReleaseInfo remote, string currentExePath, Action<float, string> onProgress)
+        {
+            if (remote == null || string.IsNullOrEmpty(remote.NewerInstallerExeUrl))
+            {
+                throw new InvalidOperationException("No newer installer release URL available.");
+            }
+            Uri trustedUri;
+            if (!IsTrustedGitHubHttpsUrl(remote.NewerInstallerExeUrl, out trustedUri))
+            {
+                throw new InvalidOperationException("Blocked untrusted installer update URL.");
+            }
+            if (string.IsNullOrEmpty(currentExePath) || !File.Exists(currentExePath))
+            {
+                throw new InvalidOperationException("Cannot locate running installer executable.");
+            }
+
+            string verLabel = !string.IsNullOrEmpty(remote.NewerInstallerVersion) ? remote.NewerInstallerVersion : remote.NewerInstallerTag;
+            byte[] exeBytes = DownloadBytesWithProgress(trustedUri.AbsoluteUri, "Downloading installer v" + verLabel + "...", onProgress);
+
+            if (onProgress != null) onProgress(0.86f, "Verifying installer integrity...");
+            if (exeBytes == null || exeBytes.Length < 100000 || exeBytes[0] != 0x4D || exeBytes[1] != 0x5A)
+            {
+                throw new InvalidDataException("Downloaded file is not a valid Windows executable.");
+            }
+
+            string actualHash = GameScanner.ComputeSha256(exeBytes);
+            if (!string.IsNullOrEmpty(remote.NewerInstallerSha256)
+                && !string.Equals(actualHash, remote.NewerInstallerSha256, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidDataException("Installer SHA-256 checksum mismatch.");
+            }
+
+            string fullCurrent = Path.GetFullPath(currentExePath);
+            string stagedPath = fullCurrent + ".update.exe";
+            File.WriteAllBytes(stagedPath, exeBytes);
+
+            string diskHash = GameScanner.ComputeSha256(File.ReadAllBytes(stagedPath));
+            if (!string.Equals(actualHash, diskHash, StringComparison.OrdinalIgnoreCase))
+            {
+                try { File.Delete(stagedPath); } catch { }
+                throw new IOException("Disk write verification failed for staged installer.");
+            }
+
+            try
+            {
+                AssemblyName asmName = AssemblyName.GetAssemblyName(stagedPath);
+                if (asmName == null)
+                {
+                    throw new BadImageFormatException("Invalid .NET metadata.");
+                }
+            }
+            catch
+            {
+                try { File.Delete(stagedPath); } catch { }
+                throw;
+            }
+
+            if (onProgress != null) onProgress(1.0f, "Installer v" + verLabel + " verified! Restarting...");
+            return stagedPath;
         }
 
         /// <summary>

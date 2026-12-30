@@ -9,11 +9,20 @@ param(
     [string]$GameVersion = "",
     [string]$ModVersion = "",
     [string]$InstallerVersion = "",
-    [string]$GameRoot = "C:\Games\Steam\steamapps\common\Travellers Rest\Windows",
+    [string]$GameRoot = "",
     [switch]$SkipAudit
 )
 
 $ErrorActionPreference = "Stop"
+
+. (Join-Path $PSScriptRoot "resolve-game-path.ps1")
+if ([string]::IsNullOrWhiteSpace($GameRoot)) {
+    if (-not $SkipAudit -or [string]::IsNullOrWhiteSpace($GameVersion)) {
+        $GameRoot = (Resolve-TRGamePaths -AllowMissingBepInEx).GameRoot
+    }
+} elseif (Test-Path -LiteralPath $GameRoot) {
+    $GameRoot = (Resolve-TRGamePaths -CandidatePath $GameRoot -AllowMissingBepInEx).GameRoot
+}
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $manifestPath = Join-Path $repoRoot "game-bindings.json"
@@ -93,14 +102,17 @@ Write-Host "`n--- Synchronizing version constants across repository ---" -Foregr
 Update-RegexInFile "Plugins\TRTrackerPlugin\TRTrackerPlugin.cs" '(\[BepInPlugin\("com\.lolaiur\.trtracker",\s*"[^"]+",\s*")[0-9]+\.[0-9]+\.[0-9]+("\)\])' ('${1}' + $ModVersion + '${2}')
 Update-RegexInFile "Plugins\TRTrackerPlugin\TRTrackerPlugin.cs" '(ModLog\.Init\(LogPath,\s*"TRTracker )[0-9]+\.[0-9]+\.[0-9]+("\))' ('${1}' + $ModVersion + '${2}')
 Update-RegexInFile "Plugins\TRTrackerPlugin\TRTrackerPlugin.cs" '(Logger\.LogInfo\("TRTracker )[0-9]+\.[0-9]+\.[0-9]+("\))' ('${1}' + $ModVersion + '${2}')
+Update-RegexInFile "Plugins\TRTrackerPlugin\TRTrackerPlugin.cs" '(TR TAVERN TRACKER )[0-9]+\.[0-9]+\.[0-9]+( \(F1\))' ('${1}' + $ModVersion + '${2}')
 
 Update-RegexInFile "Plugins\TRBarrelsPlugin\TRBarrelsPlugin.cs" '(\[BepInPlugin\("com\.lolaiur\.trbarrels",\s*"[^"]+",\s*")[0-9]+\.[0-9]+\.[0-9]+("\)\])' ('${1}' + $ModVersion + '${2}')
 Update-RegexInFile "Plugins\TRBarrelsPlugin\TRBarrelsPlugin.cs" '(ModLog\.Init\(LogPath,\s*"TRBarrels )[0-9]+\.[0-9]+\.[0-9]+("\))' ('${1}' + $ModVersion + '${2}')
 Update-RegexInFile "Plugins\TRBarrelsPlugin\TRBarrelsPlugin.cs" '(Logger\.LogInfo\("TRBarrels )[0-9]+\.[0-9]+\.[0-9]+("\))' ('${1}' + $ModVersion + '${2}')
+Update-RegexInFile "Plugins\TRBarrelsPlugin\TRBarrelsPlugin.cs" '(TR AGING TRACKER )[0-9]+\.[0-9]+\.[0-9]+( \(F2\))' ('${1}' + $ModVersion + '${2}')
 
 Update-RegexInFile "Plugins\TRBarPlugin\TRBarPlugin.cs" '(\[BepInPlugin\("com\.lolaiur\.trbar",\s*"[^"]+",\s*")[0-9]+\.[0-9]+\.[0-9]+("\)\])' ('${1}' + $ModVersion + '${2}')
 Update-RegexInFile "Plugins\TRBarPlugin\TRBarPlugin.cs" '(ModLog\.Init\(LogPath,\s*"TRBar )[0-9]+\.[0-9]+\.[0-9]+("\))' ('${1}' + $ModVersion + '${2}')
 Update-RegexInFile "Plugins\TRBarPlugin\TRBarPlugin.cs" '(Logger\.LogInfo\("TRBar )[0-9]+\.[0-9]+\.[0-9]+("\))' ('${1}' + $ModVersion + '${2}')
+Update-RegexInFile "Plugins\TRBarPlugin\TRBarPlugin.cs" '(TR BAR TRACKER )[0-9]+\.[0-9]+\.[0-9]+( \(F3\))' ('${1}' + $ModVersion + '${2}')
 
 Update-RegexInFile "Plugins\TRStatsPlugin\TRStatsPlugin.cs" '(public const string PLUGIN_VERSION = ")[0-9]+\.[0-9]+\.[0-9]+(")' ('${1}' + $ModVersion + '${2}')
 Update-RegexInFile "Plugins\TRAutoloaderPlugin\TRAutoloaderPlugin.cs" '(public const string PLUGIN_VERSION = ")[0-9]+\.[0-9]+\.[0-9]+(")' ('${1}' + $ModVersion + '${2}')

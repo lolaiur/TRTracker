@@ -6,11 +6,11 @@
 
 A set of BepInEx plugins for Traveler's Rest: live tavern stats, barrel and bar panels, gameplay cheats, and automated food and drink loading.
 
-## Supported game version: 0.7.7.7.0
+## Supported game version: 0.7.7.10.0
 
 > **Ways to Install:**
 > - **Nexus Mods / Vortex (Mod Manager Download)** → Download from [**Nexus Mods**](https://www.nexusmods.com/travellersrest/mods/173) (`BepInEx/plugins/` Vortex-ready archive, automatically updated on every mod release).
-> - **8-Bit Chiptune Installer (Optional, One-Click `.exe`)** → Download from the separate [**Installer Release (`installer-v1.0.1`)**](https://github.com/lolaiur/TRTracker/releases/tag/installer-v1.0.1). Automatically locates Traveler's Rest, installs BepInEx x64 if needed, verifies mod versions, checks GitHub for newer mod releases, and backs up existing mods before updating.
+> - **8-Bit Chiptune Installer (Optional, One-Click `.exe`)** → Download from the separate [**Installer Release (`installer-v1.0.2`)**](https://github.com/lolaiur/TRTracker/releases/tag/installer-v1.0.2). Automatically locates Traveler's Rest, installs BepInEx x64 if needed, verifies mod versions, checks GitHub for newer mod releases, and backs up existing mods before updating.
 > - **Manual Mod Files (`.zip` DLLs Only)** → Download from the [**Latest Mod File Release**](https://github.com/lolaiur/TRTracker/releases/latest) (`TRTracker-vX.X.X.zip`) if you prefer copying the DLLs into `BepInEx/plugins/` yourself.
 >
 > *Installer releases (`installer-v*`) and mod file releases (`v*`) are kept completely separate so manual-install users always get a clean DLL-only ZIP on Latest.*
@@ -49,11 +49,11 @@ TRTracker provides **two separate release tracks** on the [Releases page](https:
 
 ### Option 1: 8-Bit Chiptune Installer (Optional, One-Click)
 
-1. Download `TRTracker-Installer-vX.X.X.exe` from the separate [Installer Release (`installer-v1.0.1`)](https://github.com/lolaiur/TRTracker/releases/tag/installer-v1.0.1) and double-click to run it.
+1. Download `TRTracker-Installer-vX.X.X.exe` from the separate [Installer Release (`installer-v1.0.2`)](https://github.com/lolaiur/TRTracker/releases/tag/installer-v1.0.2) and double-click to run it.
 2. What it does automatically:
    - **Scans & Detects**: Finds your Steam / Traveler's Rest directory (with a built-in 8-bit folder browser fallback), detects your installed game version, checks whether **BepInEx x64** is installed, and inspects installed `TR*.dll` versions and SHA-256 hashes.
    - **One-Click BepInEx Setup**: If BepInEx x64 is missing or 32-bit, click **`GET BEPINEX`** to download and extract **BepInEx 5.4.23.4 x64** automatically.
-   - **Offline Bundle + Live GitHub Updater**: Embeds all 5 mod DLLs so it works offline, and automatically checks GitHub for newer mod file releases (`v*`) — click **`CHECK UPD`** anytime to fetch and install newly published mod versions without needing to re-download the installer.
+   - **Offline Bundle + Live GitHub Updater + In-App Self-Update**: Embeds all 5 mod DLLs so it works offline, automatically fetches newer mod file releases (`v*`) via **`CHECK UPD`** without needing new installer releases, and prompts to self-update its own `.exe` in-place (with SHA-256 verification and auto-restart) if a newer `installer-v*` release is ever published.
    - **Safe Backups & Controls**: Select which mods to install, click **`INSTALL / UPDATE`** (creates timestamped backups in `BepInEx/TRModBackups/` and verifies SHA-256 hashes), or use **`RESTORE`**, **`REMOVE`**, and **`PLAY`**.
    - **Chiptune Music**: Plays an original 4-channel NES/GameBoy medieval tavern loop with live EQ bars — press **`M`** or click the speaker icon in the top-right to mute/unmute anytime.
 3. **Windows SmartScreen Notice**: Because this open-source `.exe` is not yet signed with a commercial Authenticode certificate, Windows SmartScreen may show *"Windows protected your PC"* on first run. Click **More info → Run anyway**, verify its SHA-256 checksum on the release page, or use **Option 2 (Manual ZIP)** below if you prefer not to run an executable.

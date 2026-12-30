@@ -111,7 +111,7 @@ jobs:
         $changelogText = Get-Content "CHANGELOG.md" -Raw
         $secPattern = "(?ms)^## Installer " + [regex]::Escape($env:INSTALLER_VERSION) + "[^\r\n]*\r?\n(.*?)(?=^## |\z)"
         $m = [regex]::Match($changelogText, $secPattern)
-        $releaseChanges = if ($m.Success -and -not [string]::IsNullOrWhiteSpace($m.Groups[1].Value)) { $m.Groups[1].Value.Trim() } else { "Updated bundled mods to v$env:MOD_VERSION for Traveler's Rest v0.7.7.7.0." }
+        $releaseChanges = if ($m.Success -and -not [string]::IsNullOrWhiteSpace($m.Groups[1].Value)) { $m.Groups[1].Value.Trim() } else { "Updated bundled mods to v$env:MOD_VERSION for Traveler's Rest v0.7.7.10.0." }
 
         $lines = @(
           '## TRTracker 8-Bit Chiptune Installer v__INST_VER__',
@@ -119,7 +119,7 @@ jobs:
           'An **optional** standalone Windows installer for the Traveler''s Rest Tracker Mod Suite, released separately from the manual `.zip` mod file releases.',
           '',
           '- **Bundled Mod Suite:** v__MOD_VER__ (for Traveler''s Rest v0.7.7.7.0 - works completely offline)',
-          '- **Live Mod Updater:** Automatically checks GitHub Releases for newer mod file releases (`v*`) and downloads/installs them directly',
+          '- **Live Mod Updater & In-App Self-Update:** Automatically fetches newer mod file releases (`v*`) without needing a new installer, and prompts in-app to self-update & restart automatically if a newer `installer-v*` release is ever published',
           '- **Executable Size:** __SIZE_KB__ KB (single standalone `.exe`, zero external dependencies)',
           '',
           '### What''s New',

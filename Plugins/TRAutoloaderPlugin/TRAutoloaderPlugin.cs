@@ -2036,6 +2036,6 @@ namespace TRAutoloaderPlugin
     {
         public const string PLUGIN_GUID = "com.lolaiur.trautoloader";
         public const string PLUGIN_NAME = "TR Autoloader";
-        public const string PLUGIN_VERSION = "2.5.2";
+        public const string PLUGIN_VERSION = "2.5.3";
     }
 }

@@ -15,7 +15,7 @@ $ProjectRoot = $PSScriptRoot
 $PluginsDir = Join-Path $ProjectRoot "Plugins"
 $DllDir = Join-Path $ProjectRoot "dll"
 $BuildDir = Join-Path $ProjectRoot "build"
-$ExpectedVersion = "2.5.2"
+$ExpectedVersion = "2.5.3"
 
 $SourceFiles = @(
     "Shared\TRWindowKit.cs",
@@ -53,11 +53,14 @@ function Test-PreBuild {
         Assert-True (Test-Path -LiteralPath $FullPath) "Found source file $RelPath"
     }
 
-    # Check version consistency across all 5 plugins
+    # Check version consistency across all 5 plugins (including UI header titles)
     $VersionChecks = @(
         @{ File = "Plugins\TRTrackerPlugin\TRTrackerPlugin.cs"; Pattern = "BepInPlugin.*$([regex]::Escape($ExpectedVersion))" },
+        @{ File = "Plugins\TRTrackerPlugin\TRTrackerPlugin.cs"; Pattern = "TR TAVERN TRACKER $([regex]::Escape($ExpectedVersion)) \(F1\)" },
         @{ File = "Plugins\TRBarrelsPlugin\TRBarrelsPlugin.cs"; Pattern = "BepInPlugin.*$([regex]::Escape($ExpectedVersion))" },
+        @{ File = "Plugins\TRBarrelsPlugin\TRBarrelsPlugin.cs"; Pattern = "TR AGING TRACKER $([regex]::Escape($ExpectedVersion)) \(F2\)" },
         @{ File = "Plugins\TRBarPlugin\TRBarPlugin.cs"; Pattern = "BepInPlugin.*$([regex]::Escape($ExpectedVersion))" },
+        @{ File = "Plugins\TRBarPlugin\TRBarPlugin.cs"; Pattern = "TR BAR TRACKER $([regex]::Escape($ExpectedVersion)) \(F3\)" },
         @{ File = "Plugins\TRStatsPlugin\TRStatsPlugin.cs"; Pattern = "PLUGIN_VERSION = `"$([regex]::Escape($ExpectedVersion))`"" },
         @{ File = "Plugins\TRAutoloaderPlugin\TRAutoloaderPlugin.cs"; Pattern = "PLUGIN_VERSION = `"$([regex]::Escape($ExpectedVersion))`"" }
     )
@@ -107,6 +110,12 @@ function Test-PreBuild {
     Assert-True ($AutoCode -notmatch 'FindObjectsOfType<BanquetBarrel>') "TRAutoloader avoids FindObjectsOfType<BanquetBarrel>"
     Assert-True ($AutoCode -notmatch 'yield return new WaitForSecondsRealtime') "TRAutoloader caches WaitForSecondsRealtime outside loop"
 
+    # Regression checks for F9 time freeze + status badge and F4 legacy F7 hotkey migration
+    $TrackerCode = Get-Content -LiteralPath (Join-Path $ProjectRoot "Plugins\TRTrackerPlugin\TRTrackerPlugin.cs") -Raw
+    Assert-True ($TrackerCode -match 'WorldTime\.BlockTickTime\(true\)' -and $TrackerCode -match '\[F9: FROZEN\]' -and $TrackerCode -match '\[F9: LIVE\]') "TRTracker enforces BlockTickTime freeze and displays [F9: LIVE]/[F9: FROZEN] status badge"
+    $StatsRaw = Get-Content -LiteralPath (Join-Path $ProjectRoot "Plugins\TRStatsPlugin\TRStatsPlugin.cs") -Raw
+    Assert-True ($StatsRaw -match 'MigratedF4Default' -and $StatsRaw -match 'ToggleUIKey\.Value = KeyCode\.F4') "TRStats migrates legacy F7 hotkey config to F4"
+
     # Regression check: BepInEx HideManagerGameObject=false destroys plugin GOs on bootstrap scene
     # transition, so plugins MUST NOT unsubscribe SceneManager.sceneLoaded inside plugin OnDestroy().
     $BootstrapPlugins = @(
@@ -131,18 +140,14 @@ function Test-PreBuild {
 function Test-PostBuild {
     Write-Host "`n--- 4. Post-Build Artifact & Deployment Checks ---" -ForegroundColor Cyan
 
-    $GenericGamePath = "C:\Games\Steam\steamapps\common\Travellers Rest"
-    $AssemblyPath = Join-Path $GenericGamePath "Windows\TravellersRest_Data\Managed\Assembly-CSharp.dll"
+    . (Join-Path $ProjectRoot "scripts\resolve-game-path.ps1")
     $PluginsPath = $null
-    if (Test-Path -LiteralPath $AssemblyPath) {
-        $ManagedPath = Split-Path $AssemblyPath
-        $BepInExPath = [System.IO.Path]::GetFullPath((Join-Path $ManagedPath "..\..\BepInEx"))
-        if (-not (Test-Path $BepInExPath)) { $BepInExPath = Join-Path $GenericGamePath "BepInEx" }
-        if (-not (Test-Path $BepInExPath)) { $BepInExPath = Join-Path $GenericGamePath "Windows\BepInEx" }
-        if (Test-Path (Join-Path $BepInExPath "plugins")) {
-            $PluginsPath = Join-Path $BepInExPath "plugins"
+    try {
+        $GamePaths = Resolve-TRGamePaths -AllowMissingBepInEx
+        if (Test-Path -LiteralPath $GamePaths.PluginsPath) {
+            $PluginsPath = $GamePaths.PluginsPath
         }
-    }
+    } catch {}
 
     foreach ($Dll in $ExpectedDlls) {
         $LocalPath = Join-Path $DllDir $Dll
@@ -204,6 +209,9 @@ function Test-PostBuild {
     foreach ($Dll in $ExpectedDlls) {
         Assert-True ($ResNames -contains $Dll) "Installer embeds $Dll as standalone resource"
     }
+    $RelMgrRaw = Get-Content -LiteralPath (Join-Path $ProjectRoot "Installer\ReleaseManager.cs") -Raw
+    $ProgRaw = Get-Content -LiteralPath (Join-Path $ProjectRoot "Installer\Program.cs") -Raw
+    Assert-True ($RelMgrRaw -match 'StageInstallerSelfUpdate' -and $ProgRaw -match '--apply-update') "Installer includes SHA-256 verified in-app self-updater"
 }
 
 try {

@@ -1,10 +1,15 @@
 param(
-    [string]$AssemblyPath = "C:\Games\Steam\steamapps\common\Travellers Rest\Windows\TravellersRest_Data\Managed\Assembly-CSharp.dll",
+    [string]$AssemblyPath = "",
     [string]$ManifestPath = "",
     [switch]$WriteObserved
 )
 
 $ErrorActionPreference = "Stop"
+
+. (Join-Path $PSScriptRoot "resolve-game-path.ps1")
+if ([string]::IsNullOrWhiteSpace($AssemblyPath)) {
+    $AssemblyPath = (Resolve-TRGamePaths -AllowMissingBepInEx).AssemblyPath
+}
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 if ([string]::IsNullOrWhiteSpace($ManifestPath)) {
@@ -178,13 +183,17 @@ function Resolve-Binding {
 
         "instance_property_of_type" {
             $cur = $type
-            while ($cur) {
+            $foundProps = @()
+            while ($cur -and $cur.FullName -ne "System.Object") {
                 foreach ($p in $cur.GetProperties($declaredInstanceFlags)) {
                     if ($p.PropertyType.Name -eq $Binding.valueType -and $p.GetMethod -and $p.GetIndexParameters().Count -eq 0) {
-                        return [pscustomobject]@{ Found = $true; Symbol = $p.Name }
+                        $foundProps += $p.Name
                     }
                 }
                 $cur = $cur.BaseType
+            }
+            if ($foundProps.Count -gt 0) {
+                return [pscustomobject]@{ Found = $true; Symbol = ($foundProps -join ", ") }
             }
             return [pscustomobject]@{ Found = $false; Symbol = "<no instance prop of type $($Binding.valueType)>" }
         }
