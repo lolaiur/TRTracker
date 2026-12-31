@@ -6,7 +6,7 @@
 
 A set of BepInEx plugins for Traveler's Rest: live tavern stats, barrel and bar panels, gameplay cheats, and automated food and drink loading.
 
-## Supported game version: 0.7.7.10.0
+## Supported game version: 0.7.7.11.0
 
 > **Ways to Install:**
 > - **Nexus Mods / Vortex (Mod Manager Download)** → Download from [**Nexus Mods**](https://www.nexusmods.com/travellersrest/mods/173) (`BepInEx/plugins/` Vortex-ready archive, automatically updated on every mod release).

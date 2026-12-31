@@ -13,7 +13,7 @@ using TRShared;
 
 namespace TRTracker
 {
-    [BepInPlugin("com.lolaiur.trtracker", "Tavern Tracker", "2.5.3")]
+    [BepInPlugin("com.lolaiur.trtracker", "Tavern Tracker", "2.5.4")]
     [BepInProcess("TravellersRest.exe")]
     public class TRTrackerPlugin : BaseUnityPlugin
     {
@@ -27,8 +27,8 @@ namespace TRTracker
         {
             Instance = this;
             LogPath = Path.Combine(Path.Combine(Paths.GameRootPath, "ModLogs"), "tracker_debug.txt");
-            ModLog.Init(LogPath, "TRTracker 2.5.3");
-            Logger.LogInfo("TRTracker 2.5.3");
+            ModLog.Init(LogPath, "TRTracker 2.5.4");
+            Logger.LogInfo("TRTracker 2.5.4");
 
             EnsureManagerForScene(SceneManager.GetActiveScene().name);
 
@@ -265,7 +265,7 @@ namespace TRTracker
                 hTitle.transform.SetParent(header.transform, false);
                 Text ht = hTitle.AddComponent<Text>();
                 if (uiFont != null) ht.font = uiFont;
-                ht.text = "TR TAVERN TRACKER 2.5.3 (F1)";
+                ht.text = "TR TAVERN TRACKER 2.5.4 (F1)";
                 ht.alignment = TextAnchor.MiddleCenter;
                 ht.color = new Color(1f, 0.8f, 0.4f);
                 ht.fontSize = 14;

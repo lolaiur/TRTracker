@@ -1626,6 +1626,6 @@ namespace TRStats
     {
         public const string PLUGIN_GUID = "com.trstats.mod";
         public const string PLUGIN_NAME = "TR Stats";
-        public const string PLUGIN_VERSION = "2.5.3";
+        public const string PLUGIN_VERSION = "2.5.4";
     }
 }

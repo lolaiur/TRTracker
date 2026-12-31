@@ -14,7 +14,7 @@ using TRShared;
 
 namespace TRBarrels
 {
-    [BepInPlugin("com.lolaiur.trbarrels", "Tavern Barrels", "2.5.3")]
+    [BepInPlugin("com.lolaiur.trbarrels", "Tavern Barrels", "2.5.4")]
     [BepInProcess("TravellersRest.exe")]
     public class TRBarrelsPlugin : BaseUnityPlugin
     {
@@ -28,8 +28,8 @@ namespace TRBarrels
         {
             Instance = this;
             LogPath = Path.Combine(Path.Combine(Paths.GameRootPath, "ModLogs"), "barrels_debug.txt");
-            ModLog.Init(LogPath, "TRBarrels 2.5.3");
-            Logger.LogInfo("TRBarrels 2.5.3");
+            ModLog.Init(LogPath, "TRBarrels 2.5.4");
+            Logger.LogInfo("TRBarrels 2.5.4");
 
             try
             {
@@ -142,7 +142,7 @@ namespace TRBarrels
                 hTitle.transform.SetParent(header.transform, false);
                 Text ht = hTitle.AddComponent<Text>();
                 if (uiFont != null) ht.font = uiFont;
-                ht.text = "TR AGING TRACKER 2.5.3 (F2)";
+                ht.text = "TR AGING TRACKER 2.5.4 (F2)";
                 ht.alignment = TextAnchor.MiddleCenter;
                 ht.color = new Color(1f, 0.8f, 0.4f);
                 ht.fontSize = 14;

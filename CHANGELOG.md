@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.5.4
+
+Supports game version 0.7.7.11.0.
+
+### Game 0.7.7.11.0 Compatibility
+- **Game 0.7.7.11.0 Support**: Verified and rebuilt all 5 plugins (`TRTracker`, `TRBarrels`, `TRBar`, `TRStats`, `TRAutoloader`) against Traveler's Rest `v0.7.7.11.0`. All 48 game hooks and all 26 BeeByte obfuscation renames resolved cleanly via `Shared/TRGameBindings.cs` and were refreshed in `game-bindings.json`.
+
 ## Installer 1.0.2 (`installer-v1.0.2`)
 
 Updated standalone 8-Bit Chiptune Windows Installer bundling **TRTracker Mods v2.5.3** (for Traveler's Rest **v0.7.7.10.0**) and introducing **in-app installer self-updating**.

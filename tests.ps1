@@ -15,7 +15,7 @@ $ProjectRoot = $PSScriptRoot
 $PluginsDir = Join-Path $ProjectRoot "Plugins"
 $DllDir = Join-Path $ProjectRoot "dll"
 $BuildDir = Join-Path $ProjectRoot "build"
-$ExpectedVersion = "2.5.3"
+$ExpectedVersion = "2.5.4"
 
 $SourceFiles = @(
     "Shared\TRWindowKit.cs",
